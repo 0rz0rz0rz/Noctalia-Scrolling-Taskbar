@@ -49,7 +49,10 @@
 -- Step 25 (2026-12-21): the pin drag band got wider - Menu fix 3's overlap
 -- left only the 8px side bands grabbable; the tile is now glyph-left +
 -- itemSpacing-wide drag strip right (no overlap), marked with a grip cursor
--- and three dots.
+-- and three dots. Step 26 (2026-12-21): a 1px hairline between the window
+-- group and the pin group (user: separator between active and inactive
+-- apps), drawn only when BOTH groups exist; it costs itemSpacing, the
+-- boundary gap the tiles already left, so the budget shape is unchanged.
 -- Top level only defines state and guards sandbox calls, so plain
 -- `luau taskbar.luau` still works as a syntax/top-level check.
 
@@ -985,6 +988,46 @@ local function ringFillNode(vertical)
   })
 end
 
+-- Step 26: one hairline marking the window->pin boundary, drawn only when BOTH
+-- groups exist (layoutStrip inserts the sep item under the same condition, so
+-- a kept sep always has its boundary on both sides). It costs itemSpacing -
+-- the gap the two groups already left - with the fill the active-dot color at
+-- low opacity, so it reads as a mark, not a tile.
+-- Step 3b: the 1px line is NOT centred in the span. The boundary gap is
+-- uneven - the last win tile pads spacing/2 on its right, the pin glyph is
+-- flush-left - so a centred line read 18/8 live (step 3); the offset a from
+-- the leading edge balances both sides (win pad + a == span - 1 - a). Start
+-- alignment on the strip axis + that axis' padding parks the box there: host
+-- Flex keeps the fixed width and starts the child cursor at the pad edge
+-- (kFlex whitelist has no margin props). Vertical swaps axes like the tiles.
+local function separatorNode(dotColor, vertical)
+  local w, h = itemSpacing, TAIL_TILE_H
+  if vertical then
+    w, h = TAIL_TILE_H, itemSpacing
+  end
+  local lineW, lineH = 1, TAIL_TILE_H
+  if vertical then
+    lineW, lineH = TAIL_TILE_H, 1
+  end
+  local a = math.max(0, (itemSpacing - 1 - itemSpacing / 2) / 2)
+  return ui.row({
+    ["key"] = "sep",
+    ["width"] = w,
+    ["height"] = h,
+    ["align"] = vertical and "start" or "center",
+    ["justify"] = vertical and "center" or "start",
+    [vertical and "paddingV" or "paddingH"] = a,
+  }, {
+    ui.box({
+      ["width"] = lineW,
+      ["height"] = lineH,
+      ["radius"] = 0.5,
+      ["fill"] = dotColor,
+      ["opacity"] = 0.35,
+    }),
+  })
+end
+
 -- Step 14/21: the gap between strip tiles is the item_spacing setting (top of
 -- file), not a constant; step 21 carries it as half-gap padding on each tile
 -- (the strip container itself has no gap), so the zero-width drop slots keep
@@ -1289,6 +1332,12 @@ local function layoutStrip(budget, tiles, notRunning)
   for _, t in ipairs(tiles) do
     items[#items + 1] = { kind = "win", ref = t, width = windowTileWidth(t) }
   end
+  -- Step 26: the separator only exists when BOTH groups are present, and it
+  -- costs itemSpacing like any gap item - the budget must count it or the
+  -- strip would run itemSpacing px past the edge.
+  if #tiles > 0 and #notRunning > 0 then
+    items[#items + 1] = { kind = "sep", ref = nil, width = itemSpacing }
+  end
   for _, id in ipairs(notRunning) do
     items[#items + 1] = {
       kind = "pin",
@@ -1307,14 +1356,15 @@ local function layoutStrip(budget, tiles, notRunning)
     used = used + it.width
     kept[#kept + 1] = it
   end
+  -- Step 26: sep is not a tile - shown/hidden count tiles only, like endzone.
   local shown, totalTiles = 0, 0
   for _, it in ipairs(items) do
-    if it.kind ~= "endzone" then
+    if it.kind ~= "endzone" and it.kind ~= "sep" then
       totalTiles = totalTiles + 1
     end
   end
   for _, it in ipairs(kept) do
-    if it.kind ~= "endzone" then
+    if it.kind ~= "endzone" and it.kind ~= "sep" then
       shown = shown + 1
     end
   end
@@ -1353,6 +1403,10 @@ local function render()
       for _, it in ipairs(layout.kept) do
         if it.kind == "win" then
           children[#children + 1] = windowTileNode(it.ref, dotColor, vertical)
+        elseif it.kind == "sep" then
+          -- Step 26: layoutStrip only inserts sep when both groups exist, so a
+          -- kept sep always has its boundary on both sides - emit as kept.
+          children[#children + 1] = separatorNode(dotColor, vertical)
         elseif it.kind == "pin" then
           children[#children + 1] = dropZoneNode(#children + 1, "before|" .. it.ref, vertical)
           children[#children + 1] = pinTileNode(it.ref, dotColor, vertical)
@@ -1376,8 +1430,9 @@ local function render()
   end
   -- Step 21: the strip carries NO gap; every tile holds half the item_spacing
   -- as padding on each facing side, so adjacent icons sit item_spacing apart
-  -- uniformly (windows, pins, and the running->pin boundary alike) and the
-  -- zero-width drop slots add nothing to the distance.
+  -- uniformly (windows, pins alike) and the zero-width drop slots add nothing
+  -- to the distance. Step 26: the running->pin boundary is the exception - a
+  -- sep item of width itemSpacing carries the hairline there (separatorNode).
   barWidget.render(container({ ["gap"] = 0, ["align"] = "center" }, children))
 end
 
