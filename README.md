@@ -83,7 +83,8 @@ Plugin-level, edited under Settings → Plugins (gear on the plugin row):
 No knobs: the budget is derived from the live bar config on every update —
 widget widths by type, groups expanded (members + padding + border), spacers
 by their length, disabled widgets skipped. Budget = the space left of the
-center group minus the other start widgets, gaps, and a 32px safety margin;
+center group minus the other start widgets, gaps, a 32px safety margin, and
+the bar's content padding when it touches the screen edge (margin_ends = 0);
 tiles past it are hidden, not clipped.
 
 ## Layout (for contributors)
