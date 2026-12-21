@@ -46,6 +46,10 @@
 -- (step 10 hover tooltips on/off). The step-11 knobs max_width and
 -- bar_reserve_px were REMOVED 2026-12-21 ("Remove both knobs"): the strip
 -- budget is now derived from the live bar config, see stripBudgetPx below.
+-- Step 25 (2026-12-21): the pin drag band got wider - Menu fix 3's overlap
+-- left only the 8px side bands grabbable; the tile is now glyph-left +
+-- itemSpacing-wide drag strip right (no overlap), marked with a grip cursor
+-- and three dots.
 -- Top level only defines state and guards sandbox calls, so plain
 -- `luau taskbar.luau` still works as a syntax/top-level check.
 
@@ -854,20 +858,14 @@ end
 
 -- Pinned-not-running tile: same icon column, dimmed (step 6) and click
 -- launches (step 6); never active, so its dot slot stays at opacity 0.
--- Step 12 made the whole tile a ui.dragSource; Menu fix 3 splits the tile:
--- a dragSource InputArea lives at zIndex 1 inside its own node and is
--- frontmost for hit/hover (input_dispatcher findInputAreaAt), so a glyph
--- wrapped inside one can never receive hover or right-click identity. The
--- root is now a plain column box holding a full-tile invisible dragSource
--- RAIL first (behind) and the pinhv glyph column last (frontmost): host
--- hit-testing picks the glyph, so hover sets hoveredPinId and the
--- widget-level right-click menu can publish the pin. The step-22 negative
--- gap (DOT_UNDERLAP_PX - dotSize precedent) overlaps rail and glyph, so
--- the box stays iconSize+itemSpacing wide and TAIL_TILE_H tall. The rails
--- keep the drag-reorder grab (6px threshold < 8px gutter; liftFromLayout
--- now lifts the invisible rail, so the strip no longer closes a hole while
--- dragging - the root is not a dragSource). Trade-off: the icon body is
--- click/hover only. Vertical bars keep the old single-dragSource tile.
+-- Step 12 made the whole tile a ui.dragSource; Menu fix 3 split it (a
+-- dragSource area is z1 frontmost inside its node and can never carry
+-- onHover - reconciler kDragSource whitelist - so a hover glyph inside one
+-- is unreachable). That overlap left only the 8px side bands grabbable
+-- (drag-band fix, 2026-12-21): glyph LEFT, drag strip RIGHT, no overlap -
+-- each owns its half, hover/click stay on the glyph, the whole
+-- itemSpacing-wide strip drags, marked with a grip cursor + three dots.
+-- Vertical bars keep the old single-dragSource tile.
 local function pinTileNode(id, dotColor, vertical)
   -- Step 15: show_tooltips = false drops the hint like every other tooltip.
   local tooltip = nil
@@ -910,27 +908,40 @@ local function pinTileNode(id, dotColor, vertical)
   end
   local tileW = iconSize + itemSpacing
   local tileH = TAIL_TILE_H
-  return ui.column({
+  local stripW = itemSpacing
+  local function gripDot()
+    return ui.box({
+      ["fill"] = dotColor,
+      ["radius"] = 1.5,
+      ["width"] = 3,
+      ["height"] = 3,
+      ["opacity"] = 0.55,
+    })
+  end
+  return ui.row({
     ["key"] = "pin:" .. id,
     ["width"] = tileW,
     ["height"] = tileH,
     ["align"] = "center",
-    ["gap"] = -tileH, -- overlap: rail behind, glyph in front
     ["opacity"] = pinOpacity,
     ["tooltip"] = tooltip,
   }, {
+    glyphColumn(),
     ui.dragSource({
       ["key"] = "pinrail:" .. id,
-      ["width"] = tileW,
+      ["width"] = stripW,
       ["height"] = tileH,
       ["dragType"] = DRAG_TYPE,
       ["payload"] = id,
       ["liftFromLayout"] = true,
-      ["previewAncestor"] = 1, -- the ghost is the whole tile (root), not the rail
-      ["grabCursor"] = false,
+      ["previewAncestor"] = 1, -- the ghost is the whole tile (root), not the strip
+      ["align"] = "center",
+      ["justify"] = "center",
+      ["grabCursor"] = true, -- grab hand over the strip = the drag affordance
       ["onClick"] = launch,
-    }, {}),
-    glyphColumn(),
+    }, {
+      ui.column({ ["gap"] = 2, ["align"] = "center" }, { gripDot(), gripDot(), gripDot() }),
+    }),
   })
 end
 
