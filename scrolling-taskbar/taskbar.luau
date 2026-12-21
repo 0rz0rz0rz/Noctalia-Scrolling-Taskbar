@@ -1020,15 +1020,32 @@ local WIDGET_MAIN_WIDTH_PX = {
   ["andrewdems/printers:printer"] = 0,
 }
 
+-- Per-load read cache: the host records every getSetting path for the whole
+-- load (script_runtime.cpp :969-978), so ONE read per path keeps onConfigChanged
+-- firing on edits; re-reading every render only spammed the host log with
+-- "matched no config key" warnings for absent built-in keys. onConfigChanged
+-- clears the cache so the next render re-reads.
+local settingCache = {}
+local settingCacheNil = {}
+
 local function readSetting(path)
   if type(noctalia) ~= "table" or type(noctalia.getSetting) ~= "function" then
     return nil
   end
-  local ok, v = pcall(noctalia.getSetting, path)
-  if ok then
-    return v
+  local hit = settingCache[path]
+  if hit ~= nil then
+    if hit == settingCacheNil then
+      return nil
+    end
+    return hit
   end
-  return nil
+  local ok, v = pcall(noctalia.getSetting, path)
+  local value
+  if ok then
+    value = v -- NOT "ok and v or nil": that would turn a false setting into nil
+  end
+  settingCache[path] = value == nil and settingCacheNil or value
+  return value
 end
 
 -- LengthSpec spelling (config_types.h formatLength): bare number = px,
@@ -1712,6 +1729,7 @@ function onConfigChanged()
   -- settings here: the host rebuilds widgets on a settings change anyway
   -- (entries.mdx "Reacting to settings changes"), but the in-place path
   -- keeps one render path for every config event.
+  settingCache = {} -- the changed path may feed stripBudgetPx: re-read next render
   refreshAppearance()
   loadPinOrder()
   render()
