@@ -18,9 +18,10 @@
 # behavior settings (auto_sort, scroll_cycle, merge_multi_window,
 # show_tooltips) follow the same pattern. Step 20: the active
 # dot scales with icon_size (built-in dot-to-icon proportion) instead of a
-# fixed 5px. Step 21: uniform tile gaps - every adjacent gap (incl. the
-# running->pin boundary) = item_spacing, via half-gap tile padding and
-# zero-width drag slots. Step 22: the icon column is centred in the pill
+# fixed 5px. Step 21: uniform tile gaps - adjacent gaps = item_spacing, via
+# half-gap tile padding and zero-width drag slots; 2026-12-21 separator: the
+# running->pin boundary carries a 1px hairline on an itemSpacing-wide span
+# between the two half-gap paddings. Step 22: the icon column is centred in the pill
 # interior and the dot overlaps the icon bottom (stock placement) instead of
 # stacking below it. Step 23: the right-click menu - a [[layer]] popup shown
 # by the widget's onRightClick. Step 24: real menu entries (pin/unpin,
@@ -63,7 +64,8 @@ max             = 48
 # Gap between tiles in the strip, px. Default 16 (user request 2026-12-20,
 # the 16 look; the built-in default is 4). Step 21: every adjacent gap equals
 # this (windows, pins, running->pin boundary) - carried as half-gap padding
-# on each tile; the drag slots are zero-width.
+# on each tile; the drag slots are zero-width; the separator hairline at the
+# running->pin boundary occupies an itemSpacing-wide span between paddings.
 [[setting]]
 key             = "item_spacing"
 type            = "int"
