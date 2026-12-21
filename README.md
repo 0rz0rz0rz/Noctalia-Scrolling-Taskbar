@@ -93,22 +93,14 @@ tiles past it are hidden, not clipped.
   + `menu-dismiss.luau` (right-click menu layers), `translations/en.json`.
 - The source root is a container of plugin subdirs: the scanner only reads
   `<subdir>/plugin.toml`. Never move plugin.toml to the repo root.
-- `.probes/` — offline checks that mock the Noctalia host (see Testing).
 
 ## Testing
 
 - Offline (no bar reload needed), from the repo root:
-  `python3 .probes/check-plugin-manifest.py` (manifest structure),
   `luau scrolling-taskbar/taskbar.luau` and `luau scrolling-taskbar/menu.luau`
   (syntax + bare run).
-- Replica tests mock the Noctalia host and run the plugin source against
-  fixtures. Generators are `__file__`-relative (run from anywhere):
-  `python3 .probes/gen-replica-<area>-check.py` regenerates
-  `.probes/replica-<area>.luau`, then `luau .probes/replica-<area>.luau`.
-  Areas: sort, 4b, pins, merge, click, states, icons, width, reorder,
-  settings, seed, pinorder, spacing, geometry, menu. The main generator has
-  no area suffix: `python3 .probes/gen-replica-check.py` regenerates
-  `replica-main.luau` and `replica-unsupported.luau`.
+- The author also runs manifest checks and host-mocking replica tests from a
+  local probes folder; they are development-only and not part of this repo.
 
 ## License
 
