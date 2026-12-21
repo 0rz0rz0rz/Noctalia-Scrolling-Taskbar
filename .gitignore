@@ -1,9 +1,15 @@
 # Local working files - never shipped to the public repo.
 .bak/
 .retest/
-plans/
+docs/plans/
+docs/screenshots/
 PLAN*.md
 AGENTS.md
-screenshots/
 # Stray backups (e.g. .probes/*.bak-*, scrolling-taskbar/translations/*.bak-*).
 *.bak-*
+# Junk / local-only secrets.
+__pycache__/
+.vscode/
+.DS_Store
+Thumbs.db
+.env
