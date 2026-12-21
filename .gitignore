@@ -1,0 +1,9 @@
+# Local working files - never shipped to the public repo.
+.bak/
+.retest/
+plans/
+PLAN*.md
+AGENTS.md
+screenshots/
+# Stray backups (e.g. .probes/*.bak-*, scrolling-taskbar/translations/*.bak-*).
+*.bak-*

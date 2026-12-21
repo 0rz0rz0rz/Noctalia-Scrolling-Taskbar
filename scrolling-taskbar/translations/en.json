@@ -1,0 +1,20 @@
+{
+  "settings.icon_size.label": "Icon size",
+  "settings.icon_size.description": "Icon edge in pixels. Tiles and the width-budget math scale with it.",
+  "settings.item_spacing.label": "Tile spacing",
+  "settings.item_spacing.description": "Gap between tiles in the strip, in pixels.",
+  "settings.pinned_opacity.label": "Pinned tile dimming",
+  "settings.pinned_opacity.description": "Opacity of pinned apps that are not running (0 = invisible, 1 = full).",
+  "settings.show_active_indicator.label": "Active window dot",
+  "settings.show_active_indicator.description": "Show the colored dot overlapping the focused window's icon bottom.",
+  "settings.active_indicator_color.label": "Active dot color",
+  "settings.active_indicator_color.description": "Palette role (e.g. primary) or #RRGGBB color of the dot overlapping the focused window's icon bottom.",
+  "settings.auto_sort.label": "Position sort",
+  "settings.auto_sort.description": "Order entries by window position in the scrolling layout. Off: the order the compositor reports.",
+  "settings.scroll_cycle.label": "Scroll window cycling",
+  "settings.scroll_cycle.description": "Scrolling over a window tile cycles that app's windows.",
+  "settings.merge_multi_window.label": "Merge pinned windows",
+  "settings.merge_multi_window.description": "Show one tile with a count for a pinned app that has several windows open. Off: one tile per window.",
+  "settings.show_tooltips.label": "Tooltips",
+  "settings.show_tooltips.description": "Show window titles and launch/drag hints as tooltips on hover."
+}

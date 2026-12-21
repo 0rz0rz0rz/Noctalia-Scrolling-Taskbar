@@ -1,0 +1,202 @@
+# Scrolling Taskbar - taskbar entries that follow window positions in the
+# Umbriel scrolling layout. Step 4: position sort A (column/row).
+# Step 6: pinned apps at the end (dimmed, click launches); declarative tiles.
+# Step 7: click actions - left-click focuses a window, middle-click closes it.
+# Step 8: click toggles window state (restore/focus/minimize); wheel scroll
+# cycles an app's windows. Step 9: a pinned app's several windows merge into
+# one tile with a count, at the leftmost window's position. Step 10: icon
+# tiles (appIconPath) with titles as tooltips; a palette-colored dot
+# overlapping the active icon bottom. Step 11: strip width budget - the tile tail that
+# does not fit the derived lane budget is hidden, never cut off at the bar edge.
+# Step 12: the dimmed pinned tiles are drag-reorderable (ui.dragSource + thin
+# ui.dropZone slots); step 19 retry: a completed drop persists the new order
+# to pin-order.json under noctalia.pluginDataDir() - never config-set (a
+# config write rebuilds every bar widget: the drop flicker).
+# Step 14: appearance settings - plugin-level [[setting]] blocks, edited under
+# Settings -> Plugins (manifest.mdx "Settings schema"); read via
+# noctalia.getConfig. Defaults = the pre-settings rendering. Step 15: the
+# behavior settings (auto_sort, scroll_cycle, merge_multi_window,
+# show_tooltips) follow the same pattern. Step 20: the active
+# dot scales with icon_size (built-in dot-to-icon proportion) instead of a
+# fixed 5px. Step 21: uniform tile gaps - every adjacent gap (incl. the
+# running->pin boundary) = item_spacing, via half-gap tile padding and
+# zero-width drag slots. Step 22: the icon column is centred in the pill
+# interior and the dot overlaps the icon bottom (stock placement) instead of
+# stacking below it. Step 23: the right-click menu - a [[layer]] popup shown
+# by the widget's onRightClick. Step 24: real menu entries (pin/unpin,
+# minimise/restore, close, close-all) wired to the tile actions; the menu
+# closes on pick (Esc stays a documented platform gap: no layer key path).
+# Step 24a: the menu watches "menuTarget" - the layer host's show is a no-op
+# while shown, so a later right-click would otherwise keep the first show's
+# target. Step 25: that watcher now TOGGLES (any publish while shown hides -
+# re-right-click closes, same tile or any), and a second [[layer]] "dismiss"
+# (menu-dismiss.luau, full-area catcher under the menu) closes on any left
+# click outside the popup. Follow-up 2026-12-20: the menu's left margin
+# follows the clicked tile (the widget configures it from its own strip-layout
+# math before show), and a right-click on a pinned-not-open end tile opens
+# the menu with the pin toggle (Unpin). Same day: the icon_size/item_spacing
+# defaults became 16 (user: "make icon size 16 and spacing 16 the default").
+
+id          = "local/scrolling-taskbar"
+name        = "Scrolling Taskbar"
+version     = "0.21.0"
+plugin_api  = 54
+author      = "local"
+license     = "MIT"
+icon        = "columns-3"
+description = "Taskbar that replaces the built-in one: live windows ordered by scrolling-layout position, pinned-not-open apps dimmed at the end; right-click opens a layer menu (pin/unpin, minimise/restore, close, close-all; closes on pick, outside click or re-right-click - Noctalia 5.8.0 has no native widget context menu and no layer key path for Esc)."
+
+# Icon/tile edge in px; the tile width and the width-budget math follow it.
+# Built-in parity: the built-in taskbar scales icons relatively (icon_scale
+# 0.1-2.0); an icon tile has one size knob, so it is px directly. Default 16
+# (user request 2026-12-20, the stock-scale look): the step-20 dot formula
+# then yields the built-in 5px dot (round(16*0.32)).
+[[setting]]
+key             = "icon_size"
+type            = "int"
+label_key       = "settings.icon_size.label"
+description_key = "settings.icon_size.description"
+default         = 16
+min             = 12
+max             = 48
+
+# Gap between tiles in the strip, px. Default 16 (user request 2026-12-20,
+# the 16 look; the built-in default is 4). Step 21: every adjacent gap equals
+# this (windows, pins, running->pin boundary) - carried as half-gap padding
+# on each tile; the drag slots are zero-width.
+[[setting]]
+key             = "item_spacing"
+type            = "int"
+label_key       = "settings.item_spacing.label"
+description_key = "settings.item_spacing.description"
+default         = 16
+min             = 0
+max             = 48
+
+# Dimming for pinned apps that are not running. Built-in pinned_opacity
+# default 0.5, range 0-1.
+[[setting]]
+key             = "pinned_opacity"
+type            = "double"
+label_key       = "settings.pinned_opacity.label"
+description_key = "settings.pinned_opacity.description"
+default         = 0.5
+min             = 0
+max             = 1
+step            = 0.05
+
+# The small dot overlapping the focused window's icon bottom (built-in default true).
+[[setting]]
+key             = "show_active_indicator"
+type            = "bool"
+label_key       = "settings.show_active_indicator.label"
+description_key = "settings.show_active_indicator.description"
+default         = true
+
+# Dot fill: palette role token ("primary") or "#RRGGBB" (built-in default
+# "primary"); the declarative tree resolves both live (parseColor).
+[[setting]]
+key             = "active_indicator_color"
+type            = "color"
+label_key       = "settings.active_indicator_color.label"
+description_key = "settings.active_indicator_color.description"
+default         = "primary"
+
+# Step 15: behavior settings - the widget's own behaviors, on/off. No built-in
+# counterpart exists for the sort/cycling toggles (the built-in has no
+# position sort and no scroll toggle); they gate the step 4/5/8/9 code paths.
+
+# Order entries by window position in the scrolling layout (the widget's core
+# behavior). Off: the order the compositor reports (Umbriel focus-recency).
+[[setting]]
+key             = "auto_sort"
+type            = "bool"
+label_key       = "settings.auto_sort.label"
+description_key = "settings.auto_sort.description"
+default         = true
+
+# Scrolling over a window tile cycles that app's windows (step 8).
+[[setting]]
+key             = "scroll_cycle"
+type            = "bool"
+label_key       = "settings.scroll_cycle.label"
+description_key = "settings.scroll_cycle.description"
+default         = true
+
+# A pinned app with several windows open shows one tile with a count (step 9).
+# Off: one tile per window.
+[[setting]]
+key             = "merge_multi_window"
+type            = "bool"
+label_key       = "settings.merge_multi_window.label"
+description_key = "settings.merge_multi_window.description"
+default         = true
+
+# Window titles and launch/drag hints as hover tooltips (step 10/12).
+# Default off (user request 2026-12-20: "remove the mouse over info box").
+[[setting]]
+key             = "show_tooltips"
+type            = "bool"
+label_key       = "settings.show_tooltips.label"
+description_key = "settings.show_tooltips.description"
+default         = false
+
+[[widget]]
+id    = "taskbar"
+entry = "taskbar.luau"
+
+  # Step 7: every widget gets a built-in middle binding that opens its
+  # settings; "none" frees the button so the script's onMiddleClick() fires
+  # (manifest.mdx "Widget gesture defaults", needs plugin_api >= 14).
+  [widget.actions]
+  middle = "none"
+
+# Step 23/24: the right-click menu layer. The widget's showMenuLayer publishes
+# the target window through noctalia.state ("menuTarget") and shows it; the
+# entries (pin/unpin, minimise/restore, close, close-all) act and hide the
+# layer on pick. Follow-up step 5: the left margin is NOT fixed - the widget
+# sets it with noctalia.layer.configure (margins.left = base + the hovered
+# tile's in-strip offset, top re-stated: the patch replaces all four sides)
+# right before show, so the surface is born under the clicked tile; the
+# margins below are the base/fallback (crop-measured here: base = tile0 left
+# edge 17, top = capsule bottom 33 - step 7b). Pointer
+# coords still never reach the widget (step 13) - the strip layout math gives
+# the offset. keyboard stays "none": v5.8.0 layers deliver keys only to
+# ui.pixelStream (ui_tree_reconciler kPixelStream), so Esc cannot reach the
+# script anyway, and an on-demand layer would take seat focus and darken the
+# bar's active dot (umbriel layer_surface.cpp focus-on-map).
+[[layer]]
+id    = "menu"
+entry = "menu.luau"
+layer = "overlay"
+anchors = ["top", "left"]
+margins = { top = 33, left = 17 }
+# Menu-fix 2 (retest 1): the bar capsule reserves 33px of top edge as an
+# exclusive zone; with exclusive_zone = 0 umbriel places this surface inside
+# the usable area (below the bar reserve), so margins.top = 33 landed the
+# menu at y66, 33px under the bar. -1 = overlay ignoring other surfaces'
+# zones (layer-shell semantics), making margins.top count from the screen
+# top: 33 = capsule bottom border + 1.
+exclusive_zone = -1
+keyboard = "none"
+click_through = false
+output = "focused"
+
+# Step 25: the outside-click dismiss catcher, shown together with the menu
+# (showMenuLayer shows "dismiss" then "menu"). layer "top" keeps it under the
+# menu's "overlay" surface whatever the map order; the top margin clears the
+# bar strip (user thickness 25) so tile right-clicks still reach the widget -
+# the re-right-click toggle lives in menu.luau's watcher. Any left click in
+# the covered area hides menu+catcher (menu-dismiss.luau onClick). keyboard
+# stays "none" (no seat focus, no darkened active dot); containers accept
+# BTN_LEFT only, so right-clicks here are swallowed - documented limit.
+[[layer]]
+id    = "dismiss"
+entry = "menu-dismiss.luau"
+layer = "top"
+anchors = ["top", "bottom", "left", "right"]
+margins = { top = 25 }
+exclusive_zone = 0
+keyboard = "none"
+click_through = false
+output = "focused"
