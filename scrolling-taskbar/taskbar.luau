@@ -75,9 +75,17 @@ local autoSort = true         -- auto_sort: order entries by window position
 local scrollCycle = true      -- scroll_cycle: wheel over a tile cycles its app
 local mergeMultiWindow = true -- merge_multi_window: pinned app's windows -> one tile
 local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
+-- Usability step 3 (2026-12-22): same pattern, gates the step-7 close.
+local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
 local debugText = nil     -- transient text set by the ping IPC hook
-local status = "loading"  -- loading | ready | unsupported | error
+local status = "loading"  -- loading | ready | unsupported | error | failed
 local errorMessage = ""
+-- Usability step 5: transient failure label (launch/action), shown while
+-- status == "failed"; the next windows event replaces it (no timer/clearing).
+local statusMessage = nil
+-- Forward declaration: showFailure() (defined near launchPin, below) draws the
+-- label immediately; render itself is assigned next to its definition.
+local render
 local subscriptionId = nil
 local hoveredWindowId = nil -- step 7: window id of the tile under the pointer, for middle-click
 local hoveredPinId = nil -- follow-up step 6: pin id of a pinned-not-open end tile under the pointer
@@ -282,14 +290,40 @@ local function displayTiles()
   return tiles
 end
 
+-- Usability step 5: launch/action failures get a visible status label instead
+-- of log-only. Callers pass tr(key, subst) (dynamic parts ride as tr()
+-- substitutions, never concatenated into the label); the label follows the
+-- existing status lifecycle - the next windows event puts status back to
+-- "ready" and the strip returns.
+local function showFailure(text)
+  status = "failed"
+  statusMessage = text
+  render()
+end
+
+-- Substitution value for a window action: the window's display name while it
+-- is still in the snapshot, the raw id otherwise.
+local function windowLabel(id)
+  for _, w in ipairs(windows) do
+    if w.id == id then
+      return displayName(w)
+    end
+  end
+  return id
+end
+
 -- Click-launch for a pinned-not-running tile: gtk-launch resolves the
 -- desktop-entry id (the community-plugins convention, e.g. home-drawer
 -- core/apps.luau:142). direct-argv form (plugin_api 24): no shell parsing.
+-- runAsync returns false when the spawn failed (luau_host.cpp luau_runAsync).
 local function launchPin(id)
   if type(noctalia) == "table" and type(noctalia.runAsync) == "function" then
     local launched = noctalia.runAsync({ "gtk-launch", id })
     if type(noctalia.log) == "function" then
       noctalia.log("scrolling-taskbar: launch " .. id .. " -> " .. tostring(launched))
+    end
+    if not launched then
+      showFailure(tr("status.launch_failed", { app = id }))
     end
   end
 end
@@ -568,12 +602,20 @@ local function windowAction(actionName, id)
     return
   end
   local sent = noctalia.umbriel.action({ action = actionName, window = id }, function(ok, err)
-    if not ok and type(noctalia.log) == "function" then
-      noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " rejected: " .. tostring(err))
+    if not ok then
+      if type(noctalia.log) == "function" then
+        noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " rejected: " .. tostring(err))
+      end
+      showFailure(tr("status.action_rejected",
+        { action = actionName, app = windowLabel(id) }))
     end
   end)
-  if not sent and type(noctalia.log) == "function" then
-    noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " not sent: no umbriel socket")
+  if not sent then
+    if type(noctalia.log) == "function" then
+      noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " not sent: no umbriel socket")
+    end
+    showFailure(tr("status.action_not_sent",
+      { action = actionName, app = windowLabel(id) }))
   end
 end
 
@@ -689,7 +731,7 @@ local function refreshAppearance()
   local size, spacing = 20, 6
   local opacity, indicator, indicatorColor = 0.5, true, "primary"
   -- Step 15: behavior settings; the defaults here are the current behavior.
-  local auto, cycle, merge, tips = true, true, true, true
+  local auto, cycle, merge, tips, midClose = true, true, true, true, true
   if type(noctalia) == "table" and type(noctalia.getConfig) == "function" then
     local v = noctalia.getConfig("icon_size")
     if type(v) == "number" then size = v end
@@ -711,13 +753,16 @@ local function refreshAppearance()
     if type(v) == "boolean" then merge = v end
     v = noctalia.getConfig("show_tooltips")
     if type(v) == "boolean" then tips = v end
+    v = noctalia.getConfig("middle_click_close")
+    if type(v) == "boolean" then midClose = v end
   end
   iconSize = math.max(12, math.min(48, math.floor(size)))
   itemSpacing = math.max(0, math.min(48, math.floor(spacing)))
   pinOpacity = math.max(0, math.min(1, opacity))
   showActiveIndicator = indicator
   activeIndicatorColor = indicatorColor
-  autoSort, scrollCycle, mergeMultiWindow, showTooltips = auto, cycle, merge, tips
+  autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose =
+    auto, cycle, merge, tips, midClose
   -- Step 20: the dot scales with the icon (built-in proportion, see the
   -- DOT_* constants above). It stays <= iconSize, so the tile width never
   -- moves with it; only TAIL_TILE_H (which the drop slots span) does.
@@ -816,15 +861,18 @@ local function windowTileNode(t, dotColor, vertical)
   local appId = type(w.app_id) == "string" and w.app_id or ""
   local appLabel = appId ~= "" and appId or "?"
   -- Step 15: show_tooltips = false leaves the row's tooltip prop off, so the
-  -- host shows nothing on hover.
+  -- host shows nothing on hover. Usability step 6: the strings are tr() keys,
+  -- the dynamic app/title/count/titles ride as substitutions.
   local tooltip = nil
   if showTooltips then
-    tooltip = appLabel .. ": " .. full
+    tooltip = tr("tooltip.window", { app = appLabel, title = full })
     if t.count >= 2 then
       -- Step 9 merged tile: the tooltip reports the count and every window
       -- title; the count itself rides a small label beside the icon, kept
-      -- whole (step 9 rule).
-      tooltip = appLabel .. ": " .. t.count .. " windows: " .. table.concat(t.titles, " | ")
+      -- whole (step 9 rule). trp picks the .one/.other plural variant (host:
+      -- luau_host.cpp luau_trp; en.json carries both).
+      tooltip = trp("tooltip.merged_windows", t.count,
+        { app = appLabel, titles = table.concat(t.titles, " | ") })
     end
   end
   local children = {
@@ -871,9 +919,10 @@ end
 -- Vertical bars keep the old single-dragSource tile.
 local function pinTileNode(id, dotColor, vertical)
   -- Step 15: show_tooltips = false drops the hint like every other tooltip.
+  -- Usability step 6: tr() key, the pin id rides as a substitution.
   local tooltip = nil
   if showTooltips then
-    tooltip = "not running - click to launch, drag to reorder: " .. id
+    tooltip = tr("tooltip.pin_not_running", { app = id })
   end
   -- Closure captures this pin's id; handlers belong to this render.
   local launch = function() launchPin(id) end
@@ -1173,9 +1222,11 @@ end
 
 local COUNT_LABEL_GAP_PX = 2 -- windowTileNode row gap before a count label
 local PX_PER_GLYPH = 6 -- count-label width estimate at COUNT_FONT_SIZE
--- Overflow strategy (unchanged): keep tiles full-size and HIDE the ones past
--- the budget, from the tail back (dimmed pinned-not-running first). No
--- bar-overflow scrolling - ruled out by design decision.
+-- Overflow strategy: keep tiles full-size and HIDE the ones past the budget,
+-- from the tail back (dimmed pinned-not-running first) - except the active
+-- window's tile: when the prefix would hide it, the window start slides
+-- forward so it is drawn (keep-active-visible; tiles never reorder). No
+-- continuous bar-overflow scrolling - still ruled out by design decision.
 
 local function stripBudgetPx()
   -- Bar section: [bar] order lists the bar names; the FIRST bar is this
@@ -1321,12 +1372,15 @@ end
 -- Pure width-budget layout (no host globals, replica-testable): keep tiles
 -- front-to-back while they fit; the first tile that does not fit and everything
 -- after it is hidden, so the laid-out strip never runs past the budget (and so
--- never past the bar edge). Step 21: each tile's width ALREADY carries the
--- itemSpacing padding and the strip container adds no gap, so used = sum(widths)
--- with no inter-item extra. The dimmed tail tiles are part of the list, so they
--- count against the budget and are the first to hide. Step 12/21: every tail
--- tile brings its zero-width insertion slot as one atomic item, plus one
--- trailing end slot; a hidden tile hides its slot with it.
+-- never past the bar edge) - EXCEPT the active window's tile, which must stay
+-- visible: when the plain prefix would hide it, the window start slides
+-- forward until the active tile is drawn (drawn order is kept, tiles are never
+-- reordered). Step 21: each tile's width ALREADY carries the itemSpacing
+-- padding and the strip container adds no gap, so used = sum(widths) with no
+-- inter-item extra. The dimmed tail tiles are part of the list, so they count
+-- against the budget and are the first to hide. Step 12/21: every tail tile
+-- brings its zero-width insertion slot as one atomic item, plus one trailing
+-- end slot; a hidden tile hides its slot with it.
 local function layoutStrip(budget, tiles, notRunning)
   local items = {}
   for _, t in ipairs(tiles) do
@@ -1348,13 +1402,65 @@ local function layoutStrip(budget, tiles, notRunning)
   if #notRunning > 0 then
     items[#items + 1] = { kind = "endzone", ref = nil, width = DROP_ZONE_W }
   end
-  local kept, used = {}, 0
-  for _, it in ipairs(items) do
-    if used + it.width > budget then
-      break
+  -- Pack items front-to-back, hiding the first `winSkip` window tiles (the
+  -- keep-active slide); every other item breaks at the first one past the
+  -- budget, exactly as before.
+  local function packFrom(winSkip)
+    local kept, used, winsSeen = {}, 0, 0
+    for _, it in ipairs(items) do
+      local hidden = false
+      if it.kind == "win" then
+        winsSeen = winsSeen + 1
+        hidden = winsSeen <= winSkip
+      end
+      if not hidden then
+        if used + it.width > budget then
+          break
+        end
+        used = used + it.width
+        kept[#kept + 1] = it
+      end
     end
-    used = used + it.width
-    kept[#kept + 1] = it
+    return kept, used
+  end
+  local function hasActiveTile(list)
+    for _, it in ipairs(list) do
+      if it.kind == "win" then
+        local w = it.ref and it.ref.w
+        if type(w) == "table" and w.active == true then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  -- Keep-active-visible: locate the active tile (first one in drawn order),
+  -- then slide the window start forward one tile at a time until it is drawn.
+  -- The loop is bounded by the active tile's position among the window tiles
+  -- (skipping past it hides it for good), and an active tile wider than the
+  -- budget can never be drawn - the plain prefix (draw what fits) stands.
+  local activeWin = 0
+  do
+    local winsSeen = 0
+    for _, it in ipairs(items) do
+      if it.kind == "win" then
+        winsSeen = winsSeen + 1
+        local w = it.ref and it.ref.w
+        if activeWin == 0 and type(w) == "table" and w.active == true then
+          activeWin = winsSeen
+        end
+      end
+    end
+  end
+  local kept, used = packFrom(0)
+  if activeWin > 0 and not hasActiveTile(kept) then
+    for skip = 1, activeWin do
+      local slid, slidUsed = packFrom(skip)
+      if hasActiveTile(slid) then
+        kept, used = slid, slidUsed
+        break
+      end
+    end
   end
   -- Step 26: sep is not a tile - shown/hidden count tiles only, like endzone.
   local shown, totalTiles = 0, 0
@@ -1371,7 +1477,7 @@ local function layoutStrip(budget, tiles, notRunning)
   return { kept = kept, used = used, shown = shown, hidden = totalTiles - shown, budget = budget }
 end
 
-local function render()
+render = function()
   -- Declarative bar UI only; a host without it (or a bare `luau` run) keeps
   -- the widget empty instead of half-drawing an imperative line.
   if type(ui) ~= "table" or type(barWidget) ~= "table" or type(barWidget.render) ~= "function" then
@@ -1391,7 +1497,7 @@ local function render()
     local notRunning = pinsNotRunning()
     local tiles = displayTiles()
     if #tiles + #notRunning == 0 then
-      children = { ui.label({ ["text"] = "scrolling-taskbar: no open windows" }) }
+      children = { ui.label({ ["text"] = tr("status.no_open_windows") }) }
     else
       local dotColor = dotColorToken()
       -- Step 11: width budget - lay the tiles out front-to-back and hide the
@@ -1420,13 +1526,17 @@ local function render()
         children[#children + 1] = ringFillNode(vertical)
       end
     end
+  elseif status == "failed" then
+    -- Usability step 5: transient launch/action failure label set by
+    -- showFailure(); already translated there (dynamic subst at failure time).
+    children = { ui.label({ ["text"] = statusMessage }) }
   elseif status == "error" then
     children = { ui.row({ ["tooltip"] = errorMessage },
-      { ui.label({ ["text"] = "scrolling-taskbar: compositor error" }) }) }
+      { ui.label({ ["text"] = tr("status.compositor_error") }) }) }
   elseif status == "unsupported" then
-    children = { ui.label({ ["text"] = "scrolling-taskbar: no compositor event stream" }) }
+    children = { ui.label({ ["text"] = tr("status.no_compositor_stream") }) }
   else
-    children = { ui.label({ ["text"] = "scrolling-taskbar: waiting for windows..." }) }
+    children = { ui.label({ ["text"] = tr("status.waiting") }) }
   end
   -- Step 21: the strip carries NO gap; every tile holds half the item_spacing
   -- as padding on each facing side, so adjacent icons sit item_spacing apart
@@ -1543,6 +1653,11 @@ function onMiddleClick()
   -- [widget.actions] middle = "none" frees the button from the built-in
   -- "open settings" binding so this fires; with no window tile hovered
   -- (gaps, dimmed pins) there is nothing to close.
+  -- Usability step 3: middle_click_close = false disables the close -
+  -- a silent no-op, like the other disabled behaviors.
+  if not middleClickClose then
+    return
+  end
   if hoveredWindowId ~= nil then
     windowAction("window-close", hoveredWindowId)
   end
@@ -1766,10 +1881,26 @@ function onScroll(axis, steps, startsGesture)
   if appId == "" then
     peers = { hoveredWindowId }
   else
+    -- Usability pass step 2: peers ride the DRAWN strip order - the order
+    -- displayTiles() produces (layoutStrip only slides the window start, so
+    -- the relative order stands) - not the raw windows list. A merged tile
+    -- stands for its whole app, so it contributes every member window in
+    -- the list order (the order the tile's own titles ride), keeping the
+    -- step-8 peer set.
     local app = normalizeAppId(appId)
-    for _, w in ipairs(windows) do
-      if type(w.app_id) == "string" and normalizeAppId(w.app_id) == app then
-        peers[#peers + 1] = w.id
+    for _, tile in ipairs(displayTiles()) do
+      local tw = tile.w
+      if type(tw) == "table" and type(tw.app_id) == "string"
+          and normalizeAppId(tw.app_id) == app then
+        if tile.count >= 2 then
+          for _, w in ipairs(windows) do
+            if type(w.app_id) == "string" and normalizeAppId(w.app_id) == app then
+              peers[#peers + 1] = w.id
+            end
+          end
+        else
+          peers[#peers + 1] = tw.id
+        end
       end
     end
   end

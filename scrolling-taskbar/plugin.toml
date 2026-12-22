@@ -143,6 +143,16 @@ label_key       = "settings.show_tooltips.label"
 description_key = "settings.show_tooltips.description"
 default         = false
 
+# Usability step 3 (2026-12-22): middle-click on a window tile closes that
+# window (step 7). Off: middle-click does nothing - a stray middle-click no
+# longer destroys a window. Default on = the pre-setting behavior.
+[[setting]]
+key             = "middle_click_close"
+type            = "bool"
+label_key       = "settings.middle_click_close.label"
+description_key = "settings.middle_click_close.description"
+default         = true
+
 [[widget]]
 id    = "taskbar"
 entry = "taskbar.luau"

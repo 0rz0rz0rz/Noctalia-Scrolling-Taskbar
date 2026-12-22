@@ -174,7 +174,7 @@ local function render()
     }, {
       ui.button({
         ["key"] = "none",
-        ["text"] = "No window under the pointer",
+        ["text"] = tr("menu.no_window"),
         ["onClick"] = function() hide() end,
       }),
     }))
@@ -186,37 +186,38 @@ local function render()
   -- separator, Close, and Close All when the app has more than one window.
   -- Follow-up step 6: a pinned-not-open end-tile target gets the pin toggle
   -- ALONE - no window exists, so there is nothing to minimise/close.
+  -- Step 4: every label goes through tr() (menu.* keys, translations/en.json).
   local rows = {}
   if type(target.pin) == "string" and target.pin ~= "" then
     rows[#rows + 1] = {
       key = "pin",
-      text = target.pinned == true and "Unpin" or "Pin",
+      text = target.pinned == true and tr("menu.unpin") or tr("menu.pin"),
       run = function() togglePin(target.appId) end,
     }
   else
     if type(target.appId) == "string" and target.appId ~= "" then
       rows[#rows + 1] = {
         key = "pin",
-        text = target.pinned == true and "Unpin" or "Pin",
+        text = target.pinned == true and tr("menu.unpin") or tr("menu.pin"),
         run = function() togglePin(target.appId) end,
       }
     end
     if target.minimized == true then
       rows[#rows + 1] = {
         key = "min",
-        text = "Restore",
+        text = tr("menu.restore"),
         run = function() windowAction("window-focus", target.id) end,
       }
     elseif target.minimizable == true then
       rows[#rows + 1] = {
         key = "min",
-        text = "Minimise",
+        text = tr("menu.minimise"),
         run = function() windowAction("window-minimize", target.id) end,
       }
     end
     rows[#rows + 1] = {
       key = "close",
-      text = "Close",
+      text = tr("menu.close"),
       separator = #rows > 0,
       run = function() windowAction("window-close", target.id) end,
     }
@@ -224,7 +225,7 @@ local function render()
     if #ids > 1 then
       rows[#rows + 1] = {
         key = "closeall",
-        text = "Close All",
+        text = tr("menu.close_all"),
         run = function()
           for _, id in ipairs(ids) do
             windowAction("window-close", id)
