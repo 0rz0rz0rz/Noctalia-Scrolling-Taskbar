@@ -46,7 +46,7 @@ The repo root is the plugin source root: the scanner reads
 
 Command-line equivalents:
 
-```
+```bash
 noctalia msg plugins source add scrolling-taskbar git https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar
 # or a path source:
 noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Taskbar
@@ -57,18 +57,18 @@ noctalia msg plugins enable local/scrolling-taskbar
 
 Plugin-level, edited under Settings → Plugins (gear on the plugin row):
 
-| Key                     | Default   | Meaning                                      |
-| ----------------------- | --------- | -------------------------------------------- |
-| `icon_size`             | 16        | Icon/tile edge in px                          |
-| `item_spacing`          | 16        | Gap between tiles in px                       |
-| `pinned_opacity`        | 0.5       | Dimming for pinned-not-open tiles (0-1)       |
-| `show_active_indicator` | true      | Dot overlapping the focused window's icon     |
-| `active_indicator_color`| primary   | Palette role token or `#RRGGBB`               |
-| `auto_sort`             | true      | Order tiles by scrolling-layout position      |
-| `scroll_cycle`          | true      | Wheel over a tile cycles the app's windows    |
-| `merge_multi_window`    | true      | One tile with a count per multi-window pin    |
-| `show_tooltips`         | false     | Window titles and hints as hover tooltips     |
-| `middle_click_close`    | true      | Middle-click on a tile closes its window; off = no-op |
+| Key                      | Default | Meaning                                               |
+| ------------------------ | ------- | ----------------------------------------------------- |
+| `icon_size`              | 16      | Icon/tile edge in px                                  |
+| `item_spacing`           | 16      | Gap between tiles in px                               |
+| `pinned_opacity`         | 0.5     | Dimming for pinned-not-open tiles (0-1)               |
+| `show_active_indicator`  | true    | Dot overlapping the focused window's icon             |
+| `active_indicator_color` | primary | Palette role token or `#RRGGBB`                       |
+| `auto_sort`              | true    | Order tiles by scrolling-layout position              |
+| `scroll_cycle`           | true    | Wheel over a tile cycles the app's windows            |
+| `merge_multi_window`     | true    | One tile with a count per multi-window pin            |
+| `show_tooltips`          | false   | Window titles and hints as hover tooltips             |
+| `middle_click_close`     | true    | Middle-click on a tile closes its window; off = no-op |
 
 ## Right-click menu
 
@@ -100,7 +100,7 @@ never drawn).
 
 - `scrolling-taskbar/` — the plugin: `plugin.toml` (manifest, id
   `local/scrolling-taskbar`), `taskbar.luau` (bar widget entry), `menu.luau`
-  + `menu-dismiss.luau` (right-click menu layers), `translations/en.json`
+  - `menu-dismiss.luau` (right-click menu layers), `translations/en.json`
   (every user-visible string — settings labels, menu rows, status labels,
   tooltips — goes through tr()/trp() with its key there).
 - The source root is a container of plugin subdirs: the scanner only reads
