@@ -1848,15 +1848,35 @@ end
 -- Step 24: the menu target rides the plugin state channel. Step 25: the
 -- "dismiss" catcher layer goes up together with the menu (layer "top" =
 -- under the menu's "overlay", top margin clears the bar strip) and comes
--- down with it - every hide path hides both ids. A re-right-click while
--- shown re-publishes the target; menu.luau's watcher hides on any publish
--- (the host's show is a NO-OP while shown, so the publish is the toggle
--- signal - no re-render needed). Follow-up step 5: the menu layer's left
--- margin follows the hovered tile (configure before show; the margin patch
--- replaces all four sides, so top is re-stated).
+-- down with it - every hide path hides both ids. Toggle-close fix
+-- (2026-12-23): the re-right-click decision lives HERE behind the
+-- "menuOpen" flag - the old publish->menu.luau-watcher toggle raced the
+-- host's no-op layer.show (the store's async mailbox let the hide land
+-- AFTER the next show; PLAN-notes.md Problems). Follow-up step 5: the
+-- menu layer's left margin follows the hovered tile (configure before
+-- show; the margin patch replaces all four sides, so top is re-stated).
 function showMenuLayer(source)
   if type(noctalia) ~= "table" then
     return
+  end
+  -- Toggle-close: the flag decides on THIS thread, so the close and both
+  -- hides ride the widget's own ordered side-effect queue - no cross-thread
+  -- mailbox between the decision and the hide.
+  if type(noctalia.state) == "table" and type(noctalia.state.get) == "function" then
+    local open = noctalia.state.get("menuOpen")
+    if open == true then
+      if type(noctalia.log) == "function" then
+        noctalia.log("scrolling-taskbar: menu toggle-close via " .. tostring(source))
+      end
+      if type(noctalia.state.set) == "function" then
+        noctalia.state.set("menuOpen", false)
+      end
+      if type(noctalia.layer) == "table" and type(noctalia.layer.hide) == "function" then
+        noctalia.layer.hide("menu")
+        noctalia.layer.hide("dismiss")
+      end
+      return
+    end
   end
   if type(noctalia.state) == "table" and type(noctalia.state.set) == "function" then
     noctalia.state.set("menuTarget", menuTargetSnapshot())
@@ -1872,6 +1892,11 @@ function showMenuLayer(source)
     end
     noctalia.layer.show("dismiss")
     noctalia.layer.show("menu")
+    -- Set only AFTER the shows: the menu runtime reads the target on birth,
+    -- and a pre-show flag would let a hide-path race mark a closed menu open.
+    if type(noctalia.state) == "table" and type(noctalia.state.set) == "function" then
+      noctalia.state.set("menuOpen", true)
+    end
   end
 end
 

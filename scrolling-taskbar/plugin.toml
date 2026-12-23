@@ -198,8 +198,11 @@ output = "focused"
 # (showMenuLayer shows "dismiss" then "menu"). layer "top" keeps it under the
 # menu's "overlay" surface whatever the map order; the top margin clears the
 # bar strip (user thickness 25) so tile right-clicks still reach the widget -
-# the re-right-click toggle lives in menu.luau's watcher. Any left click in
-# the covered area hides menu+catcher (menu-dismiss.luau onClick). keyboard
+# the re-right-click toggle lives in the widget's menuOpen flag (taskbar.luau
+# showMenuLayer). Any left click in the covered area hides menu+catcher
+# (menu-dismiss.luau onClick); reach measured full-area 2026-12-23 (surface
+# (8,50)-(2552,1430) on a 2560x1440 output, hover+click probes at depth).
+# keyboard
 # stays "none" (no seat focus, no darkened active dot); containers accept
 # BTN_LEFT only, so right-clicks here are swallowed - documented limit.
 [[layer]]

@@ -4,11 +4,14 @@
 -- plugin state channel ("menuTarget", a plain table) and shows this layer.
 -- A layer runtime is created on show and destroyed on hide (entries.mdx
 -- "Layer entries": one runtime per output while shown), so the top level
--- reads the target here - AND watches the key: the layer host's show is a
--- NO-OP while the layer is already shown (plugin_layer_host.cpp show()), so
--- a second right-click never re-runs the top level; the state store
--- notifies watchers on every set, and the watcher re-renders with the
--- fresh target (step 24a: without it the menu kept the first show's target).
+-- reads the target here once: the layer host's show is a NO-OP while the
+-- layer is already shown (plugin_layer_host.cpp show()), so a second
+-- right-click never re-runs the top level. Toggle-close fix (2026-12-23):
+-- the re-right-click toggle moved to the widget - taskbar.luau's
+-- showMenuLayer reads the "menuOpen" state flag and hides from its own
+-- thread; the old state.watch("menuTarget") hide raced the widget's show
+-- (PLAN-notes.md Problems). This runtime only clears "menuOpen" on its
+-- hide paths below.
 --
 -- Entries mirror the built-in taskbar's per-window menu (openTaskContextMenu,
 -- taskbar_widget.cpp:3133-3200; labels from assets/translations/en.json):
@@ -32,9 +35,9 @@
 -- tile; the manifest margins are the base/fallback. No script key path, so
 -- Esc cannot reach this script (keyboard = "none" stays: an on-demand layer
 -- would take seat focus and darken the bar's active dot). Step 25 dismiss
--- paths: any re-right-click while shown hides (the watcher below), and the
--- "dismiss" catcher layer (menu-dismiss.luau) closes on any left click
--- outside the menu. Limits: the catcher covers everything below the bar
+-- paths: any re-right-click while shown hides (the widget's showMenuLayer
+-- toggle), and the "dismiss" catcher layer (menu-dismiss.luau) closes on
+-- any left click outside the menu. Limits: the catcher covers everything below the bar
 -- strip, and containers accept BTN_LEFT only - right-clicks there are
 -- swallowed; Esc stays a documented gap. Follow-up step 6: a right-click on
 -- a pinned-not-open end tile targets the pin (the widget publishes it as
@@ -57,6 +60,12 @@ local function tr(key, subst)
 end
 
 local function hide()
+  -- Toggle-close fix (2026-12-23): clear the widget's open flag BEFORE the
+  -- hides, so the next right-click opens instead of toggling closed.
+  if type(noctalia) == "table" and type(noctalia.state) == "table"
+      and type(noctalia.state.set) == "function" then
+    noctalia.state.set("menuOpen", false)
+  end
   if type(noctalia) == "table" and type(noctalia.layer) == "table"
       and type(noctalia.layer.hide) == "function" then
     noctalia.layer.hide("menu")
@@ -277,19 +286,15 @@ local function render()
   }, children))
 end
 
--- Step 25: re-right-click toggle. The layer host's show is a NO-OP once
--- shown, so a publish while this runtime is alive can only be a second
--- right-click: hide the menu and the catcher (step 24a's re-render is
--- superseded - the menu now closes instead of moving to the new target).
--- The store notifies watchers asynchronously via the runtime mailbox
--- (plugin_state_store.cpp), so the hide lands AFTER showMenuLayer's no-op
--- layer.show - no hide-then-reshow race.
-if type(noctalia) == "table" and type(noctalia.state) == "table"
-    and type(noctalia.state.watch) == "function" then
-  noctalia.state.watch("menuTarget", function()
-    hide()
-  end)
-end
+-- Toggle-close fix (2026-12-23): this spot used to hold the step-25
+-- state.watch("menuTarget") that hid on any publish (a re-right-click
+-- while shown). Its "no hide-then-reshow race" claim was PROVEN FALSE
+-- (PLAN-notes.md Problems, journal 2026-12-23): the store notifies
+-- watchers asynchronously via the runtime mailbox (plugin_state_store.cpp),
+-- so the hide could land AFTER the widget's next layer.show - flaky
+-- "stays open / reappears". The toggle now lives in the widget
+-- (taskbar.luau showMenuLayer, the "menuOpen" flag): the close decision
+-- and both hides ride the widget's ordered side-effect queue.
 
 -- Guarded so a plain `luau` run (no host globals) loads, like taskbar.luau.
 if type(layer) == "table" and type(ui) == "table"
