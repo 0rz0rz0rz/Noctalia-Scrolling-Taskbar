@@ -39,6 +39,22 @@
 -- swallowed; Esc stays a documented gap. Follow-up step 6: a right-click on
 -- a pinned-not-open end tile targets the pin (the widget publishes it as
 -- { pin = id }) and the menu offers the pin toggle alone.
+-- The host exposes tr() only as noctalia.tr (luau_host.cpp kNoctaliaBaseLib)
+-- - there is no bare global; the usability pass (2b71396) called bare tr()
+-- here and every menu render died on it (journal 2026-12-23). The replica
+-- harnesses stub `tr` as a local in the shared chunk before this source is
+-- appended: capture it before shadowing so those checks keep working; in a
+-- bare `luau` run the key itself is the label.
+local _stubTr = tr
+local function tr(key, subst)
+  if type(noctalia) == "table" and type(noctalia.tr) == "function" then
+    return noctalia.tr(key, subst)
+  end
+  if _stubTr ~= nil then
+    return _stubTr(key, subst)
+  end
+  return key
+end
 
 local function hide()
   if type(noctalia) == "table" and type(noctalia.layer) == "table"

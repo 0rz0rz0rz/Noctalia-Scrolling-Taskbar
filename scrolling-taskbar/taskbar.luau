@@ -55,6 +55,28 @@
 -- boundary gap the tiles already left, so the budget shape is unchanged.
 -- Top level only defines state and guards sandbox calls, so plain
 -- `luau taskbar.luau` still works as a syntax/top-level check.
+-- Same tr()/trp() resolution as menu.luau: the host exposes them only as
+-- noctalia.tr()/noctalia.trp() (no bare global); the replica harness stubs
+-- are captured before shadowing; a bare `luau` run falls back to the key.
+local _stubTr, _stubTrp = tr, trp
+local function tr(key, subst)
+  if type(noctalia) == "table" and type(noctalia.tr) == "function" then
+    return noctalia.tr(key, subst)
+  end
+  if _stubTr ~= nil then
+    return _stubTr(key, subst)
+  end
+  return key
+end
+local function trp(key, count, subst)
+  if type(noctalia) == "table" and type(noctalia.trp) == "function" then
+    return noctalia.trp(key, count, subst)
+  end
+  if _stubTrp ~= nil then
+    return _stubTrp(key, count, subst)
+  end
+  return key
+end
 
 local windows = {}        -- latest `windows` snapshot, ordered by layout position
 local pinnedIds = {}      -- pin list in configured order, read-only (widget.taskbar.pinned)
