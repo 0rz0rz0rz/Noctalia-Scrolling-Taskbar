@@ -36,8 +36,8 @@ jobs:
       # The validator community-plugins runs on every pull request, at that repo's pin (checksum verified).
       - name: Noctalia plugin validator
         env:
-          VALIDATOR_REF: 99a892dc9cb3490634412701c45acd024fe0383b
-          VALIDATOR_SHA256: d39760e86c1499f4726e2becff33b39ceeaf0ad306974a4e4cfb64a084b4dacc
+          VALIDATOR_REF: 03ec8f1f6d9573f82205da4093833fb4cba6510e
+          VALIDATOR_SHA256: 8eb68aec8854e791c4fc7f34900bbd0cac5712a8f2c3199639f8cab09e5b53a1
         run: |
           curl -fsSL -o /tmp/validate-plugins.py \
             "https://raw.githubusercontent.com/noctalia-dev/official-plugins/${VALIDATOR_REF}/.github/actions/validate-plugins/validate-plugins.py"
