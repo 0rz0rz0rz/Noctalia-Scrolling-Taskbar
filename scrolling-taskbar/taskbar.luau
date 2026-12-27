@@ -49,6 +49,7 @@ local scrollCycle = true      -- scroll_cycle: wheel over a tile cycles its app
 local mergeMultiWindow = true -- merge_multi_window: pinned app's windows -> one tile
 local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
 local workspaceLines = true -- workspace_separators: a line between two workspaces
+local pinLine = true -- pin_separator: a line between the windows and the pinned apps
 local maxWidth = 0 -- max_width: 0 = worked out from the bar
 local dragWindows = true -- drag_windows: dragging a window tile moves the window
 local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
@@ -751,7 +752,7 @@ local function refreshAppearance()
   local size, spacing = 20, 6
   local opacity, indicator, indicatorColor = 0.5, true, "primary"
   local auto, cycle, merge, tips, midClose, drag = true, true, true, true, true, true
-  local lines, width = true, 0
+  local lines, pinned, width = true, true, 0
   if type(noctalia) == "table" and type(noctalia.getConfig) == "function" then
     local v = noctalia.getConfig("icon_size")
     if type(v) == "number" then size = v end
@@ -779,6 +780,8 @@ local function refreshAppearance()
     if type(v) == "boolean" then drag = v end
     v = noctalia.getConfig("workspace_separators")
     if type(v) == "boolean" then lines = v end
+    v = noctalia.getConfig("pin_separator")
+    if type(v) == "boolean" then pinned = v end
     v = noctalia.getConfig("max_width")
     if type(v) == "number" then width = v end
   end
@@ -789,7 +792,7 @@ local function refreshAppearance()
   activeIndicatorColor = indicatorColor
   autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose, dragWindows =
     auto, cycle, merge, tips, midClose, drag
-  workspaceLines, maxWidth = lines, math.max(0, math.floor(width))
+  workspaceLines, pinLine, maxWidth = lines, pinned, math.max(0, math.floor(width))
   dotSize = math.max(DOT_MIN_PX,
     math.min(DOT_MAX_PX, math.floor(iconSize * DOT_ICON_RATIO + 0.5)))
   TAIL_TILE_H = iconSize + DOT_UNDERLAP_PX
@@ -1488,7 +1491,7 @@ local function layoutStrip(budget, tiles, notRunning)
     end
     items[#items + 1] = { kind = "win", ref = t, width = windowTileWidth(t) }
   end
-  if #tiles > 0 and #notRunning > 0 then
+  if pinLine and #tiles > 0 and #notRunning > 0 then
     items[#items + 1] = { kind = "sep", ref = "sep", width = separatorWidth() }
   end
   for _, id in ipairs(notRunning) do

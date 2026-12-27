@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Several workspaces on one taskbar (mock host: harness.py).
   W1  a line between two workspaces, none at the ends, none when switched off.
+  W1b the line before the pinned apps has its own switch.
   W2  the lines count in the width and never end up at an edge of the row.
   W3  a drop on another workspace: focus, move there, then the steps from where
       Umbriel puts the column (after the focused one, or at the end).
@@ -61,6 +62,27 @@ workspaceLines = false
 render()
 check("W1: switched off", row() == "a,c,f", row())
 workspaceLines = true
+
+-- W1b
+local pinSettings = {}
+noctalia.getConfig = function(k) return pinSettings[k] end
+CFG["widget.taskbar.pinned"] = { "steam" }
+onConfigChanged()
+evcb("windows", { on(1, "a", 0), on(9, "c", 0) })
+local function used() return layoutWithMore(600, displayTiles(), pinsNotRunning()).used end
+local with = used()
+check("W1b: on by default", key("sep") ~= nil and row() == "a|c", row())
+pinSettings.pin_separator = false
+onConfigChanged()
+check("W1b: off: gone, the workspace line stays", key("sep") == nil and key("pin:steam") ~= nil
+  and row() == "a|c", row())
+check("W1b: and takes no room", used() == with - separatorWidth(), used())
+pinSettings = { workspace_separators = false }
+onConfigChanged()
+check("W1b: and the other way round", key("sep") ~= nil and row() == "a,c", row())
+pinSettings = { icon_size = 16, item_spacing = 16 }
+CFG["widget.taskbar.pinned"] = {}
+onConfigChanged()
 
 -- W2
 local many = {}

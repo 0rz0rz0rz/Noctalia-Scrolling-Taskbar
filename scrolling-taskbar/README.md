@@ -96,6 +96,7 @@ Under Settings → Plugins, with the gear next to the plugin:
 | `active_indicator_color` | `color` | `primary` | Color of that dot: a theme color or `#RRGGBB`. |
 | `auto_sort` | `bool` | `true` | Order the icons by window position. Off: the last focused window first. |
 | `workspace_separators` | `bool` | `true` | A thin line between two workspaces. Needs `auto_sort`. |
+| `pin_separator` | `bool` | `true` | A thin line between the open windows and the pinned apps that are not open. |
 | `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |
 | `scroll_cycle` | `bool` | `true` | Scrolling over an icon cycles through the app's windows. |
 | `merge_multi_window` | `bool` | `true` | One icon with a count for a pinned app with several windows. |

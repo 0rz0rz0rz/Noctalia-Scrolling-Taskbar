@@ -28,6 +28,10 @@
       "label": "Workspace lines",
       "description": "Draw a thin line between the icons of two workspaces. Needs \"Position sort\"."
     },
+    "pin_separator": {
+      "label": "Pinned apps line",
+      "description": "Draw a thin line between the open windows and the pinned apps that are not open."
+    },
     "drag_windows": {
       "label": "Drag windows",
       "description": "Dragging a window's icon moves its column in the scrolling layout, also to another workspace. Needs \"Position sort\"."

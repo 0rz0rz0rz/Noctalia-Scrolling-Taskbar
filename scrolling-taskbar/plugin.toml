@@ -71,6 +71,13 @@ description_key = "settings.workspace_separators.description"
 default = true
 
 [[setting]]
+key = "pin_separator"
+type = "bool"
+label_key = "settings.pin_separator.label"
+description_key = "settings.pin_separator.description"
+default = true
+
+[[setting]]
 key = "drag_windows"
 type = "bool"
 label_key = "settings.drag_windows.label"
