@@ -27,7 +27,7 @@
 -- drag-and-drop, plugin_api >= 38), thin ui.dropZone insertion slots sit
 -- between them. Step 21 makes EVERY adjacent tile gap equal item_spacing:
 -- the strip carries no container gap, each tile carries half the gap as
--- padding, and the drop slots are zero-width - the old 4px slot widened the
+-- padding, and the drop slots are invisibly thin - the old 4px slot widened the
 -- running->pin boundary to 2*spacing+4. Step 19 retry: a completed drop
 -- persists the new order to
 -- pin-order.json under noctalia.pluginDataDir() - NOT through
@@ -46,13 +46,10 @@
 -- (step 10 hover tooltips on/off). The step-11 knobs max_width and
 -- bar_reserve_px were REMOVED 2026-12-21 ("Remove both knobs"): the strip
 -- budget is now derived from the live bar config, see stripBudgetPx below.
--- Step 25 (2026-12-21): the pin drag band got wider - Menu fix 3's overlap
--- left only the 8px side bands grabbable; the tile is now glyph-left +
--- itemSpacing-wide drag strip right (no overlap), marked with a grip cursor
--- and three dots. Step 26 (2026-12-21): a 1px hairline between the window
+-- Drag rework (0.24.0): a pinned-not-open tile drags by its whole icon, see
+-- pinTileNode. Step 26 (2026-12-21): a 1px hairline between the window
 -- group and the pin group (user: separator between active and inactive
--- apps), drawn only when BOTH groups exist; it costs itemSpacing, the
--- boundary gap the tiles already left, so the budget shape is unchanged.
+-- apps), drawn only when BOTH groups exist (separatorWidth).
 -- Top level only defines state and guards sandbox calls, so plain
 -- `luau taskbar.luau` still works as a syntax/top-level check.
 -- Same tr()/trp() resolution as menu.luau: the host exposes them only as
@@ -100,6 +97,7 @@ local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
 -- Usability step 3 (2026-12-22): same pattern, gates the step-7 close.
 local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
 local debugText = nil     -- transient text set by the ping IPC hook
+local pingShown = false   -- that text is on the bar: the next update() takes it down
 local status = "loading"  -- loading | ready | unsupported | error | failed
 local errorMessage = ""
 -- Usability step 5: transient failure label (launch/action), shown while
@@ -110,7 +108,12 @@ local statusMessage = nil
 local render
 local subscriptionId = nil
 local hoveredWindowId = nil -- step 7: window id of the tile under the pointer, for middle-click
-local hoveredPinId = nil -- follow-up step 6: pin id of a pinned-not-open end tile under the pointer
+-- Marks this runtime as the one a menu pick belongs to: with one widget per
+-- output, every instance sees the pick on the shared state channel.
+local ownerToken = tostring({}) .. "/" .. tostring(math.random())
+-- The pinned-not-open tile under the pointer: the right-click target, and the one
+-- tile whose drag source is switched on (pinTileNode).
+local hoveredPinId = nil
 
 local function displayName(w)
   if type(w.title) == "string" and w.title ~= "" then
@@ -157,20 +160,45 @@ local function fallbackPos(w)
   return w.x, y
 end
 
+-- Column numbers restart on every workspace, so the workspace orders first:
+-- this bar's own output, then the other outputs by name, then the workspace
+-- index from the `workspaces` event. Until that event arrives the number in
+-- the id ("ws-2") stands in for the index.
+local workspaceIndex = {} -- workspace id -> 1-based index on its output
+
+local function workspaceRank(w)
+  local ws = type(w.workspace) == "string" and w.workspace or ""
+  local output = type(w.output) == "string" and w.output or ""
+  local own = nil
+  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
+    own = barWidget.outputName()
+  end
+  local index = workspaceIndex[ws] or tonumber(string.match(ws, "(%d+)$")) or math.huge
+  return (own == nil or output == own) and 0 or 1, output, index, ws
+end
+
 -- Luau's table.sort is unstable, so the snapshot index rides along as the
 -- tie-break: equal keys keep snapshot order, and the result never depends
--- on the sort algorithm. Slotted windows come first by (column, row); the
--- unslotted tail follows by (x, y); windows without even an x keep their
--- snapshot order at the end.
+-- on the sort algorithm. Slotted windows come first by (output, workspace,
+-- column, row); the unslotted tail follows by (x, y); windows without even an
+-- x keep their snapshot order at the end.
 local function sortForLayout(list)
   local decorated = {}
   for i, w in ipairs(list) do
     local col, row = layoutSlot(w)
     local x, y = fallbackPos(w)
-    decorated[#decorated + 1] = { w = w, i = i, col = col, row = row, x = x, y = y }
+    local far, output, wsIndex, ws = workspaceRank(w)
+    decorated[#decorated + 1] = {
+      w = w, i = i, col = col, row = row, x = x, y = y,
+      far = far, output = output, wsIndex = wsIndex, ws = ws,
+    }
   end
   table.sort(decorated, function(a, b)
     if a.col ~= nil and b.col ~= nil then
+      if a.far ~= b.far then return a.far < b.far end
+      if a.output ~= b.output then return a.output < b.output end
+      if a.wsIndex ~= b.wsIndex then return a.wsIndex < b.wsIndex end
+      if a.ws ~= b.ws then return a.ws < b.ws end
       if a.col ~= b.col then return a.col < b.col end
       if a.row ~= b.row then return a.row < b.row end
       return a.i < b.i
@@ -296,29 +324,79 @@ local function displayTiles()
       if firstAt[app] == i then
         local titles = {}
         local members = 0
+        local activeId = nil
+        local minimized, urgent = true, false
         for _, v in ipairs(windows) do
           if type(v.app_id) == "string" and normalizeAppId(v.app_id) == app then
             members = members + 1
             titles[#titles + 1] = displayName(v)
+            if v.active == true then
+              activeId = v.id
+            end
+            minimized = minimized and v.minimized == true
+            urgent = urgent or v.urgent == true
           end
         end
-        tiles[#tiles + 1] = { w = w, count = members, titles = titles }
+        tiles[#tiles + 1] = { w = w, count = members, titles = titles, activeId = activeId,
+          minimized = minimized, urgent = urgent }
       end
       -- the app's other windows are represented by the merged tile
     else
-      tiles[#tiles + 1] = { w = w, count = 1 }
+      tiles[#tiles + 1] = { w = w, count = 1,
+        minimized = w.minimized == true, urgent = w.urgent == true }
     end
   end
   return tiles
+end
+
+-- A tile stands for its window, a merged tile for ALL of its windows: it is the
+-- active tile when any of them has the focus, not only the leftmost one.
+local function tileIsActive(t)
+  return t.activeId ~= nil or (type(t.w) == "table" and t.w.active == true)
+end
+
+-- The window a click on a tile acts on. A merged tile's key names its leftmost
+-- window (a stable position); the action goes to the focused member when there
+-- is one - the stock taskbar's representative (applyPinnedMerge).
+local function tileWindowId(id)
+  for _, t in ipairs(displayTiles()) do
+    if t.count >= 2 and t.w.id == id then
+      return t.activeId or id
+    end
+  end
+  return id
+end
+
+-- The menu is the plugin's "menu" panel (menu.luau). Scripts can only TOGGLE a
+-- panel, so "menuOpen" says which way the toggle goes: set on opening (here, and
+-- by the panel) and cleared by the panel when it closes, whatever closed it.
+local MENU_PANEL = "local/scrolling-taskbar:menu"
+local function menuIsOpen()
+  return type(noctalia) == "table" and type(noctalia.state) == "table"
+    and type(noctalia.state.get) == "function" and noctalia.state.get("menuOpen") == true
+end
+local function closeMenu()
+  if menuIsOpen() then
+    noctalia.state.set("menuOpen", false)
+    noctalia.togglePanel(MENU_PANEL)
+  end
 end
 
 -- Usability step 5: launch/action failures get a visible status label instead
 -- of log-only. Callers pass tr(key, subst) (dynamic parts ride as tr()
 -- substitutions, never concatenated into the label); the label follows the
 -- existing status lifecycle - the next windows event puts status back to
--- "ready" and the strip returns.
+-- "ready" and the strip returns. A failed launch causes no windows event, so
+-- update() also takes the label down after FAILURE_TICKS.
+local FAILURE_TICKS = 16 -- update() runs every 250 ms: 4 s
+local failureTicks = 0
+local statusBeforeFailure = "ready"
 local function showFailure(text)
+  if status ~= "failed" then
+    statusBeforeFailure = status
+  end
   status = "failed"
+  failureTicks = FAILURE_TICKS
   statusMessage = text
   render()
 end
@@ -336,17 +414,35 @@ end
 
 -- Click-launch for a pinned-not-running tile: gtk-launch resolves the
 -- desktop-entry id (the community-plugins convention, e.g. home-drawer
--- core/apps.luau:142). direct-argv form (plugin_api 24): no shell parsing.
--- runAsync returns false when the spawn failed (luau_host.cpp luau_runAsync).
+-- core/apps.luau:142). runAsync's own return value only says that a thread was
+-- started, so the exit code decides (gtk-launch exits 2 for an unknown app).
+-- setsid -w puts the app in its own process group: the host kills the whole
+-- group on a timeout, and a slow start must not take the app down with it.
+-- The redirect keeps the app from holding the host's output pipes open. The id
+-- rides as "$1", never as shell text.
+local LAUNCH_SCRIPT = 'exec setsid -w gtk-launch "$1" >/dev/null 2>&1'
+local LAUNCH_TIMEOUT_MS = 30000
 local function launchPin(id)
-  if type(noctalia) == "table" and type(noctalia.runAsync) == "function" then
-    local launched = noctalia.runAsync({ "gtk-launch", id })
+  if type(noctalia) ~= "table" or type(noctalia.runAsync) ~= "function" then
+    return
+  end
+  local function report(outcome, failed)
     if type(noctalia.log) == "function" then
-      noctalia.log("scrolling-taskbar: launch " .. id .. " -> " .. tostring(launched))
+      noctalia.log("scrolling-taskbar: launch " .. id .. " -> " .. outcome)
     end
-    if not launched then
+    if failed then
       showFailure(tr("status.launch_failed", { app = id }))
     end
+  end
+  local started = noctalia.runAsync({ "sh", "-c", LAUNCH_SCRIPT, "sh", id }, function(result)
+    if result.timedOut then
+      report("still starting", false)
+    else
+      report("exit " .. tostring(result.exitCode), result.exitCode ~= 0)
+    end
+  end, LAUNCH_TIMEOUT_MS)
+  if not started then
+    report("not started", true)
   end
 end
 
@@ -358,15 +454,14 @@ end
 -- onPinDrop(payload, value) - defined after render(), below. The reorder
 -- math is pure and replica-tested.
 local DRAG_TYPE = "pin"
--- Step 21: zero-width slots. The strip container carries no gap (the spacing
--- rides as half-gap padding on each tile), so a slot between tiles adds
--- nothing to the tile-to-tile distance and every adjacent gap stays
--- item_spacing; the old 4px slot + its two gaps widened the running->pin
--- boundary to 2*spacing+4. hitSlop keeps the drag-only hit radius unchanged;
--- expandOnDrag is inert at width 0 (a collapsed-zero zone expands along its
--- other axis), kept for the documented sortable-list recipe shape.
-local DROP_ZONE_W = 0      -- insertion slot width across the strip axis
-local DROP_HIT_SLOP = 16   -- drag-only hit distance around a slot
+-- The slots take no visible room, so every tile gap stays item_spacing. The width
+-- must not be 0 though: the host opens a slot along its thin side (expandOnDrag)
+-- only when that side is larger than 0, and the gap that opens under a dragged pin
+-- is what shows where it will land.
+local DROP_ZONE_W = 0.01
+-- The nearest slot within this distance wins, so a wide one leaves no dead spots:
+-- a pin dragged over the windows lands first. 128 is the host's maximum.
+local DROP_HIT_SLOP = 128
 -- Step 7b: the capsule padding ring right of the last tile (dbg-56 crop:
 -- 337..346) carries NO input area - the widget root area ends at the uiHost
 -- width (plugin_widget.cpp sizes m_area to it) and the bar's capsule outset
@@ -618,12 +713,12 @@ end
 -- "<id>"}; docs/user/actions.md window-close). A false return means no Umbriel
 -- socket was found and nothing was sent; the callback then reports acceptance
 -- or rejection (at most 16 callbacks may be pending per runtime).
-local function windowAction(actionName, id)
+local function windowAction(actionName, id, noReply)
   if type(noctalia) ~= "table" or type(noctalia.umbriel) ~= "table"
       or type(noctalia.umbriel.action) ~= "function" then
     return
   end
-  local sent = noctalia.umbriel.action({ action = actionName, window = id }, function(ok, err)
+  local function onReply(ok, err)
     if not ok then
       if type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " rejected: " .. tostring(err))
@@ -631,7 +726,14 @@ local function windowAction(actionName, id)
       showFailure(tr("status.action_rejected",
         { action = actionName, app = windowLabel(id) }))
     end
-  end)
+  end
+  local request = { action = actionName, window = id }
+  local sent
+  if noReply then
+    sent = noctalia.umbriel.action(request)
+  else
+    sent = noctalia.umbriel.action(request, onReply)
+  end
   if not sent then
     if type(noctalia.log) == "function" then
       noctalia.log("scrolling-taskbar: " .. actionName .. " " .. id .. " not sent: no umbriel socket")
@@ -678,28 +780,42 @@ end
 -- per-tile middle-click prop, and the widget-level onMiddleClick() carries no
 -- position, so the tiles report enter/leave instead: the handler name is a
 -- literal (not a per-render closure), which keeps the host's hover wiring
--- stable across re-renders. The key rides the tile ("win:<id>"). Follow-up
--- step 6: the pinned-not-open end tile reports through its inner hover column
--- ("pinhv:<id>") - the dragSource itself carries no onHover (the
--- reconciler's kDragSource whitelist has onClick only, ui_tree_reconciler.cpp).
+-- stable across re-renders. The key rides the tile ("win:<id>", "pin:<id>").
+--
+-- A pin keeps its hover when it reports "false": switching its drag source on
+-- covers the tile, which ends the tile's own hover while the pointer is still on
+-- it. The next thing the pointer reaches clears it - a window tile or another pin
+-- here, the space between tiles in onHover().
+local function setHoveredPin(id)
+  if hoveredPinId ~= id then
+    hoveredPinId = id
+    render()
+  end
+end
+
 function onTileHover(state, key)
   if type(key) ~= "string" then
     return
   end
-  if string.sub(key, 1, 4) == "win:" then
-    local id = string.sub(key, 5)
+  local kind, id = string.match(key, "^(%a+):(.+)$")
+  if kind == "win" then
     if state == "true" then
       hoveredWindowId = id
+      setHoveredPin(nil)
     elseif hoveredWindowId == id then
       hoveredWindowId = nil
     end
-  elseif string.sub(key, 1, 6) == "pinhv:" then
-    local id = string.sub(key, 7)
-    if state == "true" then
-      hoveredPinId = id
-    elseif hoveredPinId == id then
-      hoveredPinId = nil
-    end
+  elseif kind == "pin" and state == "true" then
+    hoveredWindowId = nil
+    setHoveredPin(id)
+  end
+end
+
+-- Host callback: the pointer is on the widget itself, so on no tile.
+function onHover(inside)
+  if inside == true then
+    hoveredWindowId = nil
+    setHoveredPin(nil)
   end
 end
 
@@ -861,6 +977,25 @@ end
 -- a hidden dot would shrink the tile and the strip would jump on every focus
 -- change; opacity 0 keeps the layout slot and paints nothing. Step 14:
 -- show_active_indicator = false keeps every slot at opacity 0 the same way.
+-- A minimized tile gets the stock taskbar's minus badge in the same slot (a
+-- minimized window is never the active one), and a window asking for attention
+-- lights the dot in the palette's error color.
+local function minimizedBadge()
+  local w = math.min(iconSize, math.max(10, math.min(14, math.floor(iconSize * 0.6 + 0.5))))
+  return ui.row({
+    ["width"] = w,
+    ["height"] = dotSize,
+    ["radius"] = dotSize / 2,
+    ["fill"] = "surface",
+    ["border"] = "tertiary",
+    ["borderWidth"] = 1,
+    ["align"] = "center",
+    ["justify"] = "center",
+  }, {
+    ui.box({ ["width"] = w - 6, ["height"] = 1, ["fill"] = "on_surface" }),
+  })
+end
+
 local function dotNode(active, colorToken)
   return ui.box({
     ["fill"] = colorToken,
@@ -879,6 +1014,15 @@ end
 -- adjacent tiles' icons sit item_spacing apart with no container gap.
 local function windowTileNode(t, dotColor, vertical)
   local w = t.w
+  local active = tileIsActive(t)
+  local marker
+  if not active and t.minimized then
+    marker = minimizedBadge()
+  elseif not active and t.urgent then
+    marker = dotNode(true, "error")
+  else
+    marker = dotNode(active, dotColor)
+  end
   local full = displayName(w)
   local appId = type(w.app_id) == "string" and w.app_id or ""
   local appLabel = appId ~= "" and appId or "?"
@@ -900,10 +1044,10 @@ local function windowTileNode(t, dotColor, vertical)
   local children = {
     ui.column({ ["gap"] = DOT_UNDERLAP_PX - dotSize, ["align"] = "center" }, {
       iconNodeFor(appId),
-      -- The tile represents its (for a merged tile, its LEFTMOST) window, so
-      -- the dot follows THAT window's active flag. Step 22: the negative
-      -- column gap is the dot-over-icon overlap (see DOT_UNDERLAP_PX).
-      dotNode(w.active == true, dotColor),
+      -- A merged tile shows the dot when ANY of its windows is focused.
+      -- Step 22: the negative column gap is the dot-over-icon overlap (see
+      -- DOT_UNDERLAP_PX).
+      marker,
     }),
   }
   if t.count >= 2 then
@@ -921,119 +1065,82 @@ local function windowTileNode(t, dotColor, vertical)
     -- gap, so adjacent tiles' icons sit item_spacing apart everywhere.
     [vertical and "paddingV" or "paddingH"] = itemSpacing / 2,
     -- Step 8: left-click toggles the window state (restore / focus /
-    -- minimize, built-in semantics) - on a merged tile the leftmost
-    -- window's; hover feeds the middle-click and scroll targets
+    -- minimize, built-in semantics) - on a merged tile the focused member's,
+    -- else the leftmost window's; hover feeds the middle-click and scroll targets
     -- (onMiddleClick closes, onScroll cycles the app).
-    ["onClick"] = function() activateOrMinimize(w.id) end,
+    ["onClick"] = function()
+      closeMenu()
+      activateOrMinimize(tileWindowId(w.id))
+    end,
     ["onHover"] = "onTileHover",
   }, children)
 end
 
--- Pinned-not-running tile: same icon column, dimmed (step 6) and click
--- launches (step 6); never active, so its dot slot stays at opacity 0.
--- Step 12 made the whole tile a ui.dragSource; Menu fix 3 split it (a
--- dragSource area is z1 frontmost inside its node and can never carry
--- onHover - reconciler kDragSource whitelist - so a hover glyph inside one
--- is unreachable). That overlap left only the 8px side bands grabbable
--- (drag-band fix, 2026-12-21): glyph LEFT, drag strip RIGHT, no overlap -
--- each owns its half, hover/click stay on the glyph, the whole
--- itemSpacing-wide strip drags, marked with a grip cursor + three dots.
--- Vertical bars keep the old single-dragSource tile.
+-- Pinned-not-running tile: the icon column of a window tile, dimmed; click
+-- launches, dragging the icon reorders.
+--
+-- The whole tile is one ui.dragSource. An enabled drag source covers its tile and
+-- has no hover callback, and without hover a right-click could not tell which pin
+-- it is on. A disabled one lets the pointer through to the tile, so the tile
+-- reports the hover first and that switches its drag source on.
+--
+-- While a pin is dragged the host hides the drag source by its opacity. It must
+-- not carry an opacity of its own: every render would bring the icon back at the
+-- old place. The dimming sits on the icon column instead.
 local function pinTileNode(id, dotColor, vertical)
   -- Step 15: show_tooltips = false drops the hint like every other tooltip.
-  -- Usability step 6: tr() key, the pin id rides as a substitution.
   local tooltip = nil
   if showTooltips then
     tooltip = tr("tooltip.pin_not_running", { app = id })
   end
-  -- Closure captures this pin's id; handlers belong to this render.
-  local launch = function() launchPin(id) end
-  -- Follow-up step 6: this column carries the hover key - the menu target
-  -- and the menu position (showMenuLayer) read hoveredPinId from it.
-  -- onClick also rides here (Menu fix 3): the glyph is the frontmost zone,
-  -- so a left press on the icon must launch (inert on the vertical tile,
-  -- whose dragSource area covers it).
-  local function glyphColumn()
-    return ui.column({
-      ["key"] = "pinhv:" .. id,
-      ["onHover"] = "onTileHover",
-      ["onClick"] = launch,
-      ["gap"] = DOT_UNDERLAP_PX - dotSize,
-      ["align"] = "center",
-    }, {
-      iconNodeFor(id),
-      dotNode(false, dotColor),
-    })
+  local launch = function()
+    closeMenu()
+    launchPin(id)
   end
-  if vertical then
-    return ui.dragSource({
-      ["key"] = "pin:" .. id,
-      ["dragType"] = DRAG_TYPE,
-      ["payload"] = id,
-      ["opacity"] = pinOpacity,
-      ["tooltip"] = tooltip,
-      ["gap"] = 0,
-      ["align"] = "center",
-      ["paddingV"] = itemSpacing / 2,
-      ["grabCursor"] = false,
-      ["liftFromLayout"] = true,
-      ["onClick"] = launch,
-    }, { glyphColumn() })
-  end
-  local tileW = iconSize + itemSpacing
-  local tileH = TAIL_TILE_H
-  local stripW = itemSpacing
-  local function gripDot()
-    return ui.box({
-      ["fill"] = dotColor,
-      ["radius"] = 1.5,
-      ["width"] = 3,
-      ["height"] = 3,
-      ["opacity"] = 0.55,
-    })
-  end
-  return ui.row({
+  local tile = vertical and ui.column or ui.row
+  return tile({
     ["key"] = "pin:" .. id,
-    ["width"] = tileW,
-    ["height"] = tileH,
     ["align"] = "center",
-    ["opacity"] = pinOpacity,
     ["tooltip"] = tooltip,
+    ["onHover"] = "onTileHover",
+    ["onClick"] = launch,
   }, {
-    glyphColumn(),
     ui.dragSource({
-      ["key"] = "pinrail:" .. id,
-      ["width"] = stripW,
-      ["height"] = tileH,
+      ["key"] = "pindrag:" .. id,
+      ["enabled"] = hoveredPinId == id,
       ["dragType"] = DRAG_TYPE,
       ["payload"] = id,
       ["liftFromLayout"] = true,
-      ["previewAncestor"] = 1, -- the ghost is the whole tile (root), not the strip
+      ["grabCursor"] = false, -- a click launches: keep the pointer cursor until it drags
       ["align"] = "center",
-      ["justify"] = "center",
-      ["grabCursor"] = true, -- grab hand over the strip = the drag affordance
+      [vertical and "paddingV" or "paddingH"] = itemSpacing / 2,
+      ["tooltip"] = tooltip,
       ["onClick"] = launch,
     }, {
-      ui.column({ ["gap"] = 2, ["align"] = "center" }, { gripDot(), gripDot(), gripDot() }),
+      ui.column({
+        ["gap"] = DOT_UNDERLAP_PX - dotSize,
+        ["align"] = "center",
+        ["opacity"] = pinOpacity,
+      }, {
+        iconNodeFor(id),
+        dotNode(false, dotColor),
+      }),
     }),
   })
 end
 
--- Step 12/21: one insertion slot. Zero-width (step 21: a slot in the flow
--- must add nothing to the tile-to-tile distance or the gaps stop being
--- uniform); it stays tile-tall so its hitSlop band covers the boundary, and
--- hitSlop (drag-only, never normal clicks) preserves the drag hit radius.
--- expandOnDrag is kept for the recipe shape but is inert at width 0 (a
--- collapsed-zero zone expands along its other axis, drop_zone.cpp
--- expandsAlongWidth). value rides to onPinDrop; the key stays index-unique
--- even if the pin list ever holds a duplicate id.
+-- Step 12/21: one insertion slot (see DROP_ZONE_W), tile-tall. value rides to
+-- onPinDrop; the key stays index-unique even if the pin list ever holds a
+-- duplicate id. Every drop starts a new generation of slots: a reused one would
+-- still be closing its gap next to the pin that just filled it.
+local dropGeneration = 0
 local function dropZoneNode(index, value, vertical)
   local w, h = DROP_ZONE_W, TAIL_TILE_H
   if vertical then
     w, h = TAIL_TILE_H, DROP_ZONE_W
   end
   return ui.dropZone({
-    ["key"] = "dz:" .. tostring(index) .. ":" .. value,
+    ["key"] = "dz:" .. dropGeneration .. ":" .. tostring(index) .. ":" .. value,
     ["accepts"] = { DRAG_TYPE },
     ["value"] = value,
     ["onDrop"] = "onPinDrop",
@@ -1061,37 +1168,25 @@ end
 
 -- Step 26: one hairline marking the window->pin boundary, drawn only when BOTH
 -- groups exist (layoutStrip inserts the sep item under the same condition, so
--- a kept sep always has its boundary on both sides). It costs itemSpacing -
--- the gap the two groups already left - with the fill the active-dot color at
--- low opacity, so it reads as a mark, not a tile.
--- Step 3b: the 1px line is NOT centred in the span. The boundary gap is
--- uneven - the last win tile pads spacing/2 on its right, the pin glyph is
--- flush-left - so a centred line read 18/8 live (step 3); the offset a from
--- the leading edge balances both sides (win pad + a == span - 1 - a). Start
--- alignment on the strip axis + that axis' padding parks the box there: host
--- Flex keeps the fixed width and starts the child cursor at the pad edge
--- (kFlex whitelist has no margin props). Vertical swaps axes like the tiles.
+-- a kept sep always has its boundary on both sides). The fill is the active-dot
+-- color at low opacity, so it reads as a mark, not a tile. The tiles on both sides
+-- bring half a gap each, so half a gap more is enough room.
+local function separatorWidth()
+  return math.max(1, itemSpacing / 2)
+end
+
 local function separatorNode(dotColor, vertical)
-  local w, h = itemSpacing, TAIL_TILE_H
-  if vertical then
-    w, h = TAIL_TILE_H, itemSpacing
-  end
-  local lineW, lineH = 1, TAIL_TILE_H
-  if vertical then
-    lineW, lineH = TAIL_TILE_H, 1
-  end
-  local a = math.max(0, (itemSpacing - 1 - itemSpacing / 2) / 2)
+  local along, across = separatorWidth(), TAIL_TILE_H
   return ui.row({
     ["key"] = "sep",
-    ["width"] = w,
-    ["height"] = h,
-    ["align"] = vertical and "start" or "center",
-    ["justify"] = vertical and "center" or "start",
-    [vertical and "paddingV" or "paddingH"] = a,
+    ["width"] = vertical and across or along,
+    ["height"] = vertical and along or across,
+    ["align"] = "center",
+    ["justify"] = "center",
   }, {
     ui.box({
-      ["width"] = lineW,
-      ["height"] = lineH,
+      ["width"] = vertical and across or 1,
+      ["height"] = vertical and 1 or across,
       ["radius"] = 0.5,
       ["fill"] = dotColor,
       ["opacity"] = 0.35,
@@ -1101,7 +1196,7 @@ end
 
 -- Step 14/21: the gap between strip tiles is the item_spacing setting (top of
 -- file), not a constant; step 21 carries it as half-gap padding on each tile
--- (the strip container itself has no gap), so the zero-width drop slots keep
+-- (the strip container itself has no gap), so the invisibly thin drop slots keep
 -- every adjacent gap exactly item_spacing.
 
 -- Step 11 (reworked 2026-12-21, "Remove both knobs"): strip width budget,
@@ -1143,7 +1238,9 @@ local WIDGET_MAIN_WIDTH_PX = {
   -- printers plugin renders nothing while no printer is connected (measured
   -- 0 in the shot); a real capsule (~40px) then costs at most LANE_SAFETY_PX.
   ["andrewdems/printers:printer"] = 0,
+  [OWN_WIDGET_TYPE] = 0, -- our own share is what the budget solves for
 }
+local DEFAULT_SPACER_PX = 20 -- a spacer without a length (spacer_widget.h)
 
 -- Per-load read cache: the host records every getSetting path for the whole
 -- load (script_runtime.cpp :969-978), so ONE read per path keeps onConfigChanged
@@ -1198,6 +1295,72 @@ local function widgetTypeOf(name)
   return name
 end
 
+local function readNumber(path, default)
+  local v = readSetting(path)
+  return type(v) == "number" and v or default
+end
+
+-- The lane (start/center/end) of a bar that lists our own widget, directly or
+-- inside a capsule group; nil = not on this bar.
+local function ownLane(barBase)
+  local function hasOwn(entries)
+    for _, entry in ipairs(type(entries) == "table" and entries or {}) do
+      local gid = type(entry) == "string" and entry:match("^group:(.+)$")
+      if gid then
+        local groups = readSetting(barBase .. ".capsule_group")
+        for _, g in ipairs(type(groups) == "table" and groups or {}) do
+          if type(g) == "table" and g.id == gid and hasOwn(g.members) then
+            return true
+          end
+        end
+      elseif type(entry) == "string" and widgetTypeOf(entry) == OWN_WIDGET_TYPE then
+        return true
+      end
+    end
+    return false
+  end
+  for _, lane in ipairs({ "start", "center", "end" }) do
+    if hasOwn(readSetting(barBase .. "." .. lane)) then
+      return lane
+    end
+  end
+  return nil
+end
+
+-- The bar this widget is on. The host does not tell a widget its bar, so it is
+-- the first ENABLED bar that lists our widget; between two of them the one
+-- with this instance's orientation wins. Two enabled bars with the same
+-- orientation and this widget on both stay ambiguous: the first one counts.
+local function ownBar()
+  local order = readSetting("bar.order")
+  if type(order) ~= "table" or type(order[1]) ~= "string" then
+    order = { "default" }
+  end
+  local vertical = type(barWidget) == "table" and type(barWidget.isVertical) == "function"
+    and barWidget.isVertical() == true
+  local fallback, listed = nil, nil
+  for _, name in ipairs(order) do
+    if type(name) == "string" and name ~= "" then
+      local base = "bar." .. name
+      if readSetting(base .. ".enabled") ~= false then
+        fallback = fallback or base
+        local lane = ownLane(base)
+        if lane ~= nil then
+          local pos = readSetting(base .. ".position")
+          if (pos == "left" or pos == "right") == vertical then
+            return base, lane
+          end
+          listed = listed or { base, lane }
+        end
+      end
+    end
+  end
+  if listed ~= nil then
+    return listed[1], listed[2]
+  end
+  return fallback or "bar.default", nil
+end
+
 -- Estimated main width of one lane entry; nil = not visible (enabled=false).
 local function laneEntryWidth(entry, barBase, axisLen, spacing)
   if type(entry) ~= "string" or entry == "" then
@@ -1237,7 +1400,7 @@ local function laneEntryWidth(entry, barBase, axisLen, spacing)
   local t = widgetTypeOf(entry)
   if t == "spacer" then
     local len = settingLengthPx(readSetting("widget." .. entry .. ".length"), axisLen)
-    return len or 0
+    return len or DEFAULT_SPACER_PX
   end
   return WIDGET_MAIN_WIDTH_PX[t] or UNKNOWN_WIDGET_PX
 end
@@ -1250,129 +1413,132 @@ local PX_PER_GLYPH = 6 -- count-label width estimate at COUNT_FONT_SIZE
 -- forward so it is drawn (keep-active-visible; tiles never reorder). No
 -- continuous bar-overflow scrolling - still ruled out by design decision.
 
-local function stripBudgetPx()
-  -- Bar section: [bar] order lists the bar names; the FIRST bar is this
-  -- widget's bar (every bar instance renders on every output, bar.cpp
-  -- syncInstances :2475-2491).
-  local barName = "default"
-  local order = readSetting("bar.order")
-  if type(order) == "table" and type(order[1]) == "string" and order[1] ~= "" then
-    barName = order[1]
+-- This instance's output: own name -> focused -> first with a numeric length
+-- on the bar axis.
+local function ownOutput(vertical)
+  if type(noctalia) ~= "table" or type(noctalia.outputs) ~= "function" then
+    return nil
   end
-  local barBase = "bar." .. barName
-  local isVertical = false
-  local pos = readSetting(barBase .. ".position")
-  if pos == "left" or pos == "right" then
-    isVertical = true
+  local ok, outs = pcall(noctalia.outputs)
+  if not ok or type(outs) ~= "table" then
+    return nil
   end
-  -- Axis length of this instance's output (own output -> focused -> first
-  -- with a numeric length on the bar axis).
-  local axisLen = nil
-  if type(noctalia) == "table" and type(noctalia.outputs) == "function" then
-    local ok, outs = pcall(noctalia.outputs)
-    if ok and type(outs) == "table" then
-      local wanted = nil
-      if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
-        wanted = barWidget.outputName()
+  local wanted = nil
+  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
+    wanted = barWidget.outputName()
+  end
+  local focusedOut, first = nil, nil
+  for _, o in ipairs(outs) do
+    if type(o) == "table" and type(vertical and o.height or o.width) == "number" then
+      if wanted ~= nil and o.name == wanted then
+        return o
       end
-      local matched, focusedOut, first = nil, nil, nil
-      for _, o in ipairs(outs) do
-        if type(o) == "table" then
-          local w = isVertical and o.height or o.width
-          if type(w) == "number" then
-            if first == nil then
-              first = o
-            end
-            if o.focused == true and focusedOut == nil then
-              focusedOut = o
-            end
-            if wanted ~= nil and o.name == wanted then
-              matched = o
-            end
-          end
-        end
-      end
-      local chosen = matched or focusedOut or first
-      if chosen ~= nil then
-        axisLen = isVertical and chosen.height or chosen.width
-        if type(axisLen) ~= "number" then
-          axisLen = isVertical and chosen.width or chosen.height
-        end
+      first = first or o
+      if o.focused == true then
+        focusedOut = focusedOut or o
       end
     end
   end
+  return focusedOut or first
+end
+
+-- Everything the budget needs to know about our bar; nil without an output length to derive from.
+local function barGeometry()
+  local base, lane = ownBar()
+  local pos = readSetting(base .. ".position")
+  local vertical = pos == "left" or pos == "right"
+  local output = ownOutput(vertical)
+  local axisLen = output and (vertical and output.height or output.width)
   if type(axisLen) ~= "number" or axisLen <= 0 then
+    return nil
+  end
+  local marginEnds = settingLengthPx(readSetting(base .. ".margin_ends"), axisLen)
+    or DEFAULT_MARGIN_ENDS_PX
+  local padding = readNumber(base .. ".padding", DEFAULT_PADDING_PX)
+  return {
+    base = base, lane = lane or "start", axisLen = axisLen,
+    marginEnds = marginEnds, padding = padding,
+    spacing = readNumber(base .. ".widget_spacing", DEFAULT_WIDGET_SPACING_PX),
+    -- margin_ends insets the bar surface from each screen end
+    -- (computeBarSurfaceSpec :626-627).
+    barArea = math.max(0, axisLen - 2 * marginEnds),
+  }
+end
+
+-- Natural width of a list of entries, and how many of them are visible: entry widths + inter-widget spacing; our own widget counts as 0 px wide.
+local function laneNatural(g, entries)
+  local total, n = 0, 0
+  for _, e in ipairs(type(entries) == "table" and entries or {}) do
+    local w = laneEntryWidth(e, g.base, g.axisLen, g.spacing)
+    if w then
+      total = total + w
+      n = n + 1
+    end
+  end
+  return total + math.max(0, n - 1) * g.spacing, n
+end
+
+local function stripBudgetPx()
+  local g = barGeometry()
+  if g == nil then
     return 0 -- no geometry to derive from
   end
   if type(noctalia) ~= "table" or type(noctalia.getSetting) ~= "function" then
-    return math.max(0, math.floor(axisLen * FALLBACK_LANE_RATIO))
+    return math.max(0, math.floor(g.axisLen * FALLBACK_LANE_RATIO))
   end
-  local marginEnds = settingLengthPx(readSetting(barBase .. ".margin_ends"), axisLen)
-    or DEFAULT_MARGIN_ENDS_PX
-  local padding = readSetting(barBase .. ".padding")
-  if type(padding) ~= "number" then
-    padding = DEFAULT_PADDING_PX
-  end
-  local spacing = readSetting(barBase .. ".widget_spacing")
-  if type(spacing) ~= "number" then
-    spacing = DEFAULT_WIDGET_SPACING_PX
-  end
-  -- margin_ends insets the bar surface from each screen end (computeBarSurfaceSpec
-  -- :626-627); padding then insets the content - unless the bar touches the
-  -- screen edge (screenEdgeClick, bar.cpp:1139), which moves padding INSIDE the
-  -- sections: the span keeps it and the start section eats it on the left.
-  local barArea = math.max(0, axisLen - 2 * marginEnds)
-  local screenEdgeClick = marginEnds <= 0 and padding > 0
-  local span = screenEdgeClick and barArea or math.max(0, barArea - 2 * padding)
+  -- padding insets the content - unless the bar touches the screen edge
+  -- (screenEdgeClick, bar.cpp:1139), which moves padding INSIDE the sections:
+  -- the span keeps it and our section eats it.
+  local screenEdgeClick = g.marginEnds <= 0 and g.padding > 0
+  local span = screenEdgeClick and g.barArea or math.max(0, g.barArea - 2 * g.padding)
 
-  -- Sum one lane's natural width (entry widths + inter-widget spacing).
-  local function laneNatural(entries)
-    local total, n = 0, 0
-    if type(entries) == "table" then
-      for _, e in ipairs(entries) do
-        local w = laneEntryWidth(e, barBase, axisLen, spacing)
-        if w then
-          total = total + w
-          n = n + 1
-        end
-      end
-    end
-    return total + math.max(0, n - 1) * spacing, n
-  end
-
-  -- Start lane: everything in the start list EXCEPT our own widget.
-  local startEntries = readSetting(barBase .. ".start")
-  local othersWidth, othersCount, ownCount = 0, 0, 0
-  if type(startEntries) == "table" then
-    for _, e in ipairs(startEntries) do
-      local w = laneEntryWidth(e, barBase, axisLen, spacing)
-      if w then
-        if type(e) == "string" and widgetTypeOf(e) == OWN_WIDGET_TYPE then
-          ownCount = ownCount + 1
-        else
-          othersWidth = othersWidth + w
-          othersCount = othersCount + 1
-        end
-      end
-    end
-  end
-
-  local centerNatural, centerCount = laneNatural(readSetting(barBase .. ".center"))
-  local startLane
-  if centerCount > 0 then
-    -- start slot = half of what the center lane does not take (:1229-1233);
+  local lane = g.lane
+  local startNatural = laneNatural(g, readSetting(g.base .. ".start"))
+  local centerNatural, centerCount = laneNatural(g, readSetting(g.base .. ".center"))
+  local endNatural = laneNatural(g, readSetting(g.base .. ".end"))
+  local laneSpace
+  if lane == "center" then
+    -- The center lane is centred: the wider side lane limits both sides.
+    laneSpace = span - 2 * math.max(startNatural, endNatural)
+  elseif centerCount > 0 then
+    -- A side slot = half of what the center lane does not take (:1229-1233);
     -- floor biases narrow.
-    startLane = math.max(0, math.floor((span - math.min(span, centerNatural)) / 2))
+    laneSpace = math.floor((span - math.min(span, centerNatural)) / 2)
+  elseif lane == "end" then
+    laneSpace = span -- without a center lane the end lane goes first (:1245)
   else
-    startLane = math.max(0, span - laneNatural(readSetting(barBase .. ".end")))
+    laneSpace = span - endNatural
   end
+  -- widget_spacing between the visible widgets of our lane (own included -
+  -- generous), the section's edge padding when it lives inside the section,
+  -- and the safety margin.
+  local others, count = 0, 0
+  local laneEntries = readSetting(g.base .. "." .. lane)
+  for _, e in ipairs(type(laneEntries) == "table" and laneEntries or {}) do
+    local w = laneEntryWidth(e, g.base, g.axisLen, g.spacing)
+    if w then
+      others = others + w
+      count = count + 1
+    end
+  end
+  local edgePad = screenEdgeClick and g.padding or 0
+  return math.max(0, math.floor(math.max(0, laneSpace) - others - count * g.spacing
+    - LANE_SAFETY_PX - edgePad))
+end
 
-  -- widget_spacing between the visible start widgets (own included -
-  -- generous), the start-section edge padding when it lives inside the
-  -- section, and the safety margin.
-  local gaps = (othersCount + ownCount) * spacing
-  local edgePad = screenEdgeClick and padding or 0
-  return math.max(0, math.floor(startLane - othersWidth - gaps - LANE_SAFETY_PX - edgePad))
+-- Our bar's thickness in this tree's units (the host multiplies them by the
+-- bar's scale); nil when the bar is unknown.
+local DEFAULT_THICKNESS_PX = 34 -- BarConfig thickness default
+local function barThickness()
+  local g = barGeometry()
+  if g == nil then
+    return nil
+  end
+  local scale = readNumber(g.base .. ".scale", 1)
+  local thickness = readNumber(g.base .. ".thickness", DEFAULT_THICKNESS_PX)
+    / (scale > 0 and scale or 1)
+  -- An even rest around the tiles, so the icons stay on the pixel they were on.
+  return TAIL_TILE_H + 2 * math.max(0, math.floor((thickness - TAIL_TILE_H) / 2))
 end
 
 -- Tile widths for the budget math. Plugins cannot measure text, so the count
@@ -1401,7 +1567,7 @@ end
 -- padding and the strip container adds no gap, so used = sum(widths) with no
 -- inter-item extra. The dimmed tail tiles are part of the list, so they count
 -- against the budget and are the first to hide. Step 12/21: every tail tile
--- brings its zero-width insertion slot as one atomic item, plus one trailing
+-- brings its invisibly thin insertion slot as one atomic item, plus one trailing
 -- end slot; a hidden tile hides its slot with it.
 local function layoutStrip(budget, tiles, notRunning)
   local items = {}
@@ -1409,20 +1575,19 @@ local function layoutStrip(budget, tiles, notRunning)
     items[#items + 1] = { kind = "win", ref = t, width = windowTileWidth(t) }
   end
   -- Step 26: the separator only exists when BOTH groups are present, and it
-  -- costs itemSpacing like any gap item - the budget must count it or the
-  -- strip would run itemSpacing px past the edge.
+  -- the budget must count its width or the strip would run past the edge.
   if #tiles > 0 and #notRunning > 0 then
-    items[#items + 1] = { kind = "sep", ref = nil, width = itemSpacing }
+    items[#items + 1] = { kind = "sep", ref = nil, width = separatorWidth() }
   end
   for _, id in ipairs(notRunning) do
     items[#items + 1] = {
       kind = "pin",
       ref = id,
-      width = DROP_ZONE_W + iconSize + itemSpacing,
+      width = iconSize + itemSpacing, -- its drop slot takes no visible room
     }
   end
   if #notRunning > 0 then
-    items[#items + 1] = { kind = "endzone", ref = nil, width = DROP_ZONE_W }
+    items[#items + 1] = { kind = "endzone", ref = nil, width = 0 }
   end
   -- Pack items front-to-back, hiding the first `winSkip` window tiles (the
   -- keep-active slide); every other item breaks at the first one past the
@@ -1443,13 +1608,17 @@ local function layoutStrip(budget, tiles, notRunning)
         kept[#kept + 1] = it
       end
     end
+    -- A separator whose first pin did not fit has nothing to separate.
+    if #kept > 0 and kept[#kept].kind == "sep" then
+      used = used - kept[#kept].width
+      kept[#kept] = nil
+    end
     return kept, used
   end
   local function hasActiveTile(list)
     for _, it in ipairs(list) do
       if it.kind == "win" then
-        local w = it.ref and it.ref.w
-        if type(w) == "table" and w.active == true then
+        if it.ref and tileIsActive(it.ref) then
           return true
         end
       end
@@ -1467,8 +1636,7 @@ local function layoutStrip(budget, tiles, notRunning)
     for _, it in ipairs(items) do
       if it.kind == "win" then
         winsSeen = winsSeen + 1
-        local w = it.ref and it.ref.w
-        if activeWin == 0 and type(w) == "table" and w.active == true then
+        if activeWin == 0 and it.ref and tileIsActive(it.ref) then
           activeWin = winsSeen
         end
       end
@@ -1510,11 +1678,16 @@ render = function()
     container, vertical = ui.column, true
   end
   local children
+  -- A dragged pin finds its slot only while the pointer is inside the strip. So
+  -- the strip is as thick as the bar, and it keeps its length when the pin is
+  -- lifted out (its neighbours on the bar stay where they are, too).
+  local minAlong, minAcross = nil, nil
   if debugText ~= nil then
     -- Transient ping-hook line; consumed here, the next update() restores
     -- the real strip (same semantics as the old setText overwrite).
     children = { ui.label({ ["text"] = debugText }) }
     debugText = nil
+    pingShown = true
   elseif status == "ready" then
     local notRunning = pinsNotRunning()
     local tiles = displayTiles()
@@ -1547,6 +1720,15 @@ render = function()
       if #children > 0 then
         children[#children + 1] = ringFillNode(vertical)
       end
+      if #notRunning > 0 then
+        minAlong = RING_FILL_PX
+        for _, it in ipairs(layout.kept) do
+          -- Without the count labels: their width is only an estimate.
+          local tile = it.kind == "win" or it.kind == "pin"
+          minAlong = minAlong + (tile and iconSize + itemSpacing or it.width)
+        end
+        minAcross = barThickness()
+      end
     end
   elseif status == "failed" then
     -- Usability step 5: transient launch/action failure label set by
@@ -1562,10 +1744,15 @@ render = function()
   end
   -- Step 21: the strip carries NO gap; every tile holds half the item_spacing
   -- as padding on each facing side, so adjacent icons sit item_spacing apart
-  -- uniformly (windows, pins alike) and the zero-width drop slots add nothing
-  -- to the distance. Step 26: the running->pin boundary is the exception - a
-  -- sep item of width itemSpacing carries the hairline there (separatorNode).
-  barWidget.render(container({ ["gap"] = 0, ["align"] = "center" }, children))
+  -- uniformly (windows, pins alike) and the drop slots add nothing to the
+  -- distance. Step 26: the running->pin boundary is the exception, a sep item
+  -- carries the hairline there (separatorNode).
+  barWidget.render(container({
+    ["gap"] = 0,
+    ["align"] = "center",
+    [vertical and "minHeight" or "minWidth"] = minAlong,
+    [vertical and "minWidth" or "minHeight"] = minAcross,
+  }, children))
 end
 
 local function onCompositorEvent(event, data)
@@ -1578,6 +1765,20 @@ local function onCompositorEvent(event, data)
     for _, w in ipairs(data) do
       if type(w) == "table" and type(w.id) == "string" then
         fresh[#fresh + 1] = w
+      end
+    end
+    -- The open menu holds the keyboard focus, so the compositor reports no
+    -- active window: keep the last one, or its dot would go out under the menu.
+    if menuIsOpen() then
+      local focused, before = false, nil
+      for _, w in ipairs(fresh) do
+        focused = focused or w.active == true
+      end
+      for _, w in ipairs(windows) do
+        before = w.active == true and w.id or before
+      end
+      for _, w in ipairs(focused and {} or fresh) do
+        w.active = w.id == before
       end
     end
     -- Step 15: auto_sort = false keeps the order the compositor reports
@@ -1596,8 +1797,31 @@ local function onCompositorEvent(event, data)
         and type(noctalia.state.set) == "function" then
       noctalia.state.set("lastWindows", windows)
     end
+    -- The tile under a resting pointer goes away without a hover event when its
+    -- window closes; a second middle-click would then act on the closed window.
+    if hoveredWindowId ~= nil and windowById(hoveredWindowId) == nil then
+      hoveredWindowId = nil
+    end
     status = "ready"
     render()
+  elseif event == "workspaces" then
+    -- Only the id -> index map matters here; this event also fires on every
+    -- focus change, so an unchanged map costs no re-sort and no render.
+    if type(data) ~= "table" then
+      return
+    end
+    local fresh, changed = {}, false
+    for _, ws in ipairs(data) do
+      if type(ws) == "table" and type(ws.id) == "string" and type(ws.index) == "number" then
+        fresh[ws.id] = ws.index
+        changed = changed or workspaceIndex[ws.id] ~= ws.index
+      end
+    end
+    workspaceIndex = fresh
+    if changed and autoSort and #windows > 0 then
+      windows = sortForLayout(windows)
+      render()
+    end
   elseif event == "reset" then
     -- Connection dropped or queue overrun: a fresh snapshot follows the
     -- automatic resubscribe; until then the old state is stale.
@@ -1654,7 +1878,7 @@ loadPinOrder()
 seedWindowsFromState()
 if type(noctalia) == "table" and type(noctalia.compositor) == "table"
     and type(noctalia.compositor.subscribe) == "function" then
-  subscriptionId = noctalia.compositor.subscribe({ events = { "windows" } }, onCompositorEvent)
+  subscriptionId = noctalia.compositor.subscribe({ events = { "windows", "workspaces" } }, onCompositorEvent)
   if subscriptionId == nil then
     -- Not an Umbriel/niri/Hyprland session (or the host refused us).
     status = "unsupported"
@@ -1662,12 +1886,67 @@ if type(noctalia) == "table" and type(noctalia.compositor) == "table"
 else
   status = "unsupported"
 end
+-- Window picks from the menu run here, not in the menu: only the widget can show
+-- a rejection on the bar.
+if type(noctalia) == "table" and type(noctalia.state) == "table"
+    and type(noctalia.state.watch) == "function" then
+  noctalia.state.watch("menuPick", function(pick)
+    if type(pick) == "table" and pick.owner == ownerToken and type(pick.ids) == "table" then
+      for i, id in ipairs(pick.ids) do
+        -- The host refuses an action while 16 replies are pending, so "Close
+        -- All" on a crowd of windows asks only the first ones for a reply.
+        windowAction(pick.action, id, i > 8)
+      end
+    end
+  end)
+end
+-- A bar on every monitor means several of these widgets. A drop reaches only the
+-- one it happened on; the others would keep the old order and write it back with
+-- their own next drop.
+if type(noctalia) == "table" and type(noctalia.state) == "table"
+    and type(noctalia.state.watch) == "function" then
+  noctalia.state.watch("pinOrder", function(order)
+    if type(order) == "table" and not sameIdList(order, pinnedIds) then
+      pinnedIds = reconcilePinOrder(order, pinnedIds)
+      render()
+    end
+  end)
+end
+-- The previous runtime's panel may be gone without its onClose (plugin reload):
+-- a stale flag would turn the next close into an open.
+if type(noctalia) == "table" and type(noctalia.state) == "table"
+    and type(noctalia.state.set) == "function" then
+  noctalia.state.set("menuOpen", false)
+end
 -- Draw the first frame now (seeded strip, or the waiting label) instead of
 -- leaving the widget area empty until the snapshot or the 250ms update tick.
 render()
 
+-- Every change this widget is told about renders by itself. The tick is for the
+-- rest: the ping line and the failure label running out, and what nobody reports
+-- (an output that changed its size, the palette, the bar's orientation).
+local function polledState()
+  local vertical = type(barWidget) == "table" and type(barWidget.isVertical) == "function"
+    and barWidget.isVertical()
+  return tostring(stripBudgetPx()) .. "/" .. dotColorToken() .. "/" .. tostring(vertical)
+end
+local lastPolledState = nil
+
 function update()
-  render()
+  local due = pingShown
+  pingShown = false
+  if status == "failed" then
+    failureTicks = failureTicks - 1
+    if failureTicks <= 0 then
+      status = statusBeforeFailure
+      due = true
+    end
+  end
+  local polled = polledState()
+  if due or polled ~= lastPolledState then
+    lastPolledState = polled
+    render()
+  end
 end
 
 function onMiddleClick()
@@ -1681,58 +1960,117 @@ function onMiddleClick()
     return
   end
   if hoveredWindowId ~= nil then
-    windowAction("window-close", hoveredWindowId)
+    closeMenu()
+    windowAction("window-close", tileWindowId(hoveredWindowId))
   end
 end
 
 function onRightClick()
-  -- Step 23: shows the menu layer (plugin.toml [[layer]] "menu").
   -- Widget-level on purpose: containers carry no onRightClick prop (the
-  -- reconciler's kFlex whitelist has onClick/onHover only) and the widget
-  -- sink drops pointer coords anyway (step 13), so ANY widget right-click
-  -- (tile, end tile or gap) shows it. Follow-up step 5: the menu's x is no
-  -- longer fixed - showMenuLayer configures the layer margin to the hovered
-  -- tile's in-strip offset before show (the script never sees pointer coords;
-  -- the strip layout math gives the same answer).
-  -- Step 24: the entries are wired in menu.luau; the per-window target is
-  -- published through the state channel inside showMenuLayer (hoveredWindowId,
-  -- the same hover pattern onMiddleClick uses). Follow-up step 6: a hovered
-  -- pinned-not-open end tile publishes its pin id too. Guarded so a plain
-  -- `luau` run (no sandbox globals) loads.
-  showMenuLayer("onRightClick")
+  -- reconciler's kFlex whitelist has onClick/onHover only), so the hovered tile
+  -- is the target - a window tile or a pinned-not-open end tile.
+  toggleMenu("onRightClick")
+end
+
+-- The app's desktop actions ("New Window", ...) for the menu. Plugins get no
+-- desktop-entry API, so this reads <id>.desktop from the XDG data dirs, first
+-- match wins. Names stay untranslated, like this plugin's own labels.
+local function parseDesktopActions(raw)
+  local order, byId, section = {}, {}, nil
+  local entry = {}
+  for line in string.gmatch(raw, "[^\r\n]+") do
+    local head = string.match(line, "^%[(.+)%]%s*$")
+    if head ~= nil then
+      section = head
+    else
+      -- A localized key ("Name[de]") does not match: the bracket stops it.
+      local key, value = string.match(line, "^([%w%-]+)%s*=%s*(.-)%s*$")
+      if key ~= nil and section == "Desktop Entry" then
+        entry[key] = value
+      elseif key ~= nil and section ~= nil then
+        local id = string.match(section, "^Desktop Action (.+)$")
+        if id ~= nil then
+          byId[id] = byId[id] or {}
+          byId[id][key] = value
+        end
+      end
+    end
+  end
+  if entry.Hidden == "true" or entry.NoDisplay == "true" then
+    return {}
+  end
+  for id in string.gmatch(entry.Actions or "", "[^;]+") do
+    local a = byId[id]
+    if a ~= nil and (a.Name or "") ~= "" and (a.Exec or "") ~= "" then
+      -- Exec is shell-quoted; only the field codes (%u, %F, ...) and the
+      -- file format's own backslash escape need resolving.
+      local exec = string.gsub(a.Exec, "\\\\", "\\")
+      exec = string.gsub(exec, "%%(.)", function(c)
+        return c == "%" and "%" or ""
+      end)
+      order[#order + 1] = { name = a.Name, exec = exec, terminal = entry.Terminal == "true" }
+    end
+  end
+  return order
+end
+
+local function desktopActions(appId)
+  if type(noctalia) ~= "table" or type(noctalia.getenv) ~= "function"
+      or type(noctalia.readFile) ~= "function"
+      or appId == "" or string.find(appId, "/", 1, true) then
+    return {}
+  end
+  local home = noctalia.getenv("XDG_DATA_HOME")
+  if type(home) ~= "string" or home == "" then
+    home = (noctalia.getenv("HOME") or "") .. "/.local/share"
+  end
+  local dirs = noctalia.getenv("XDG_DATA_DIRS")
+  if type(dirs) ~= "string" or dirs == "" then
+    dirs = "/usr/local/share:/usr/share"
+  end
+  for dir in string.gmatch(home .. ":" .. dirs, "[^:]+") do
+    for _, id in ipairs({ appId, string.lower(appId), normalizeAppId(appId) }) do
+      local raw = noctalia.readFile(dir .. "/applications/" .. id .. ".desktop")
+      if type(raw) == "string" then
+        return parseDesktopActions(raw)
+      end
+    end
+  end
+  return {}
 end
 
 -- Step 24: the window the menu acts on, as a plain table for the state
 -- channel (JSON-encodable values only). The target is the window tile under
 -- the pointer when the menu opened; a right-click on a gap (or a stale
--- hover) yields an empty table - the menu then shows its "no window" entry
--- instead of dead entries. appWindowIds carries the target's app peers so
+-- hover) yields nil and opens nothing, like the stock taskbar. appWindowIds carries the target's app peers so
 -- the menu's Close All needs no second query; an id can go stale between
 -- show and pick (Umbriel rejects it, the callback logs). Follow-up step 6:
 -- a pinned-not-open end tile under the pointer publishes { pin = <id> } -
--- no window rows exist there, the menu offers the pin toggle only.
-local function menuTargetSnapshot()
-  if hoveredWindowId == nil and hoveredPinId ~= nil then
+-- no window rows exist there.
+local function menuTargetSnapshot(windowId, pinId)
+  if windowId == nil and pinId ~= nil then
     -- End tiles exist only for members of pinnedIds (pinsNotRunning), so the
     -- entry reads Unpin; togglePin still checks the live config list.
-    local id = hoveredPinId
-    return { pin = id, appId = id, title = id, pinned = true }
+    return { pin = pinId, appId = pinId, title = pinId, pinned = true,
+      actions = desktopActions(pinId) }
   end
-  if hoveredWindowId == nil then
-    return {}
-  end
-  local w = windowById(hoveredWindowId)
+  local w = windowId ~= nil and windowById(tileWindowId(windowId)) or nil
   if w == nil then
-    return {}
+    return nil
   end
   local appId = type(w.app_id) == "string" and w.app_id or ""
   local app = appId ~= "" and normalizeAppId(appId) or nil
   local ids = {}
+  local peers = {}
   local pinned = false
   if app ~= nil then
     for _, v in ipairs(windows) do
       if type(v.app_id) == "string" and normalizeAppId(v.app_id) == app then
         ids[#ids + 1] = v.id
+        peers[#peers + 1] = {
+          id = v.id, title = displayName(v),
+          minimized = v.minimized == true, minimizable = v.minimizable == true,
+        }
       end
     end
     for _, id in ipairs(pinnedIds) do
@@ -1750,154 +2088,49 @@ local function menuTargetSnapshot()
     minimizable = w.minimizable == true,
     pinned = pinned,
     appWindowIds = ids,
+    -- A merged tile offers a minimise/restore row per window, like the stock
+    -- menu; a single-window tile only its own.
+    windows = (pinned and mergeMultiWindow and #peers > 1) and peers or nil,
+    actions = desktopActions(appId),
   }
 end
 
--- Follow-up step 5: menu placement under the clicked tile. The widget cannot
--- read its own screen x (entries.mdx barWidget: isVertical/outputName/render
--- only) and pointer coords never reach the script, but the strip layout is
--- the plugin's OWN math: the hovered tile's in-strip offset is exact. The
--- base is the strip's own left edge: the dbg-56 crop puts tile0's box at
--- x=17 (step 7a's 8 = margin_ends landed the menu 9px left of every tile).
--- Set with noctalia.layer.configure BEFORE show: the layer surface is
--- created AT the config margins and the script runs only after
--- (plugin_layer.cpp initialize -> startScript), so configuring first births
--- the surface at its final spot - no jump frame.
--- Step 7b: the top is the crop-measured capsule bottom - the taskbar capsule
--- spans y8-32 (2px borders at 8-9 and 31-32, 21px interior), so the first
--- row below it is 33. Step 7a's 40/43 read the y41-42 border, which belongs
--- to the second bar below, not to this capsule.
-local MENU_BASE_LEFT = 17  -- = the strip's left edge (tile0 box) at default margins
-local MENU_TOP = 33        -- capsule bottom border ends at y32; menu born at y33
-local MENU_MIN_WIDTH = 200 -- the menu's minWidth; keep the popup on-screen
+local openMenuKey = nil -- the tile the menu was opened on
 
-local function focusedOutputWidth()
-  if type(noctalia) ~= "table" or type(noctalia.outputs) ~= "function" then
-    return nil
-  end
-  local ok, outs = pcall(noctalia.outputs)
-  if not ok or type(outs) ~= "table" then
-    return nil
-  end
-  -- Prefer this instance's own output (the menu layer shows on "focused",
-  -- same pairing as the strip budget's), else the first with a numeric width.
-  local wanted = nil
-  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
-    wanted = barWidget.outputName()
-  end
-  local matched, first = nil, nil
-  for _, o in ipairs(outs) do
-    if type(o) == "table" and type(o.width) == "number" then
-      if first == nil then first = o end
-      if wanted ~= nil and o.name == wanted then matched = o end
-    end
-  end
-  local chosen = matched or first
-  if chosen == nil then
-    return nil
-  end
-  return chosen.width
-end
-
--- The in-strip x offset of the tile under the pointer (window tile by id,
--- pinned-not-open end tile by pin id); nil when neither is hovered or the
--- tile hides behind the width budget. Tile widths are whole numbers by
--- construction (iconSize + itemSpacing + count-label estimates), and
--- noctalia.layer.configure rejects fractional margins - hence the floor.
-local function hoveredTileOffset()
-  local matcher = nil
-  if hoveredWindowId ~= nil then
-    matcher = function(it)
-      return it.kind == "win" and type(it.ref.w) == "table" and it.ref.w.id == hoveredWindowId
-    end
-  elseif hoveredPinId ~= nil then
-    matcher = function(it)
-      return it.kind == "pin" and it.ref == hoveredPinId
-    end
-  end
-  if matcher == nil then
-    return nil
-  end
-  local layout = layoutStrip(stripBudgetPx(), displayTiles(), pinsNotRunning())
-  local x = 0
-  for _, it in ipairs(layout.kept) do
-    if matcher(it) then
-      return x
-    end
-    x = x + it.width
-  end
-  return nil
-end
-
-local function menuLeftMargin()
-  local offset = hoveredTileOffset()
-  if offset == nil then
-    return MENU_BASE_LEFT
-  end
-  local left = MENU_BASE_LEFT + math.floor(offset)
-  local outW = focusedOutputWidth()
-  if type(outW) == "number" and outW > MENU_MIN_WIDTH + MENU_BASE_LEFT then
-    left = math.min(left, math.floor(outW) - MENU_MIN_WIDTH - MENU_BASE_LEFT)
-  end
-  return math.max(MENU_BASE_LEFT, left)
-end
-
--- Step 23 diagnostic + test path: log that the show was requested (the
--- journal is the only readout) and drive the same guarded call. The ping
--- hook ("ping menu") exercises layer.show without a pointer gesture.
--- Step 24: the menu target rides the plugin state channel. Step 25: the
--- "dismiss" catcher layer goes up together with the menu (layer "top" =
--- under the menu's "overlay", top margin clears the bar strip) and comes
--- down with it - every hide path hides both ids. Toggle-close fix
--- (2026-12-23): the re-right-click decision lives HERE behind the
--- "menuOpen" flag - the old publish->menu.luau-watcher toggle raced the
--- host's no-op layer.show (the store's async mailbox let the hide land
--- AFTER the next show; PLAN-notes.md Problems). Follow-up step 5: the
--- menu layer's left margin follows the hovered tile (configure before
--- show; the margin patch replaces all four sides, so top is re-stated).
-function showMenuLayer(source)
-  if type(noctalia) ~= "table" then
+-- Right-click like the stock menu: the same tile again closes it, another tile
+-- moves it there, a gap only closes it. The host places the panel at the click
+-- (plugin.toml open_near_click) and attaches or floats it per its own setting.
+-- The ping hook ("ping menu") has no pointer, so it falls back to the first tile.
+function toggleMenu(source)
+  if type(noctalia) ~= "table" or type(noctalia.togglePanel) ~= "function"
+      or type(noctalia.state) ~= "table" then
     return
   end
-  -- Toggle-close: the flag decides on THIS thread, so the close and both
-  -- hides ride the widget's own ordered side-effect queue - no cross-thread
-  -- mailbox between the decision and the hide.
-  if type(noctalia.state) == "table" and type(noctalia.state.get) == "function" then
-    local open = noctalia.state.get("menuOpen")
-    if open == true then
-      if type(noctalia.log) == "function" then
-        noctalia.log("scrolling-taskbar: menu toggle-close via " .. tostring(source))
-      end
-      if type(noctalia.state.set) == "function" then
-        noctalia.state.set("menuOpen", false)
-      end
-      if type(noctalia.layer) == "table" and type(noctalia.layer.hide) == "function" then
-        noctalia.layer.hide("menu")
-        noctalia.layer.hide("dismiss")
-      end
-      return
-    end
+  local windowId, pinId = hoveredWindowId, hoveredPinId
+  if windowId ~= nil then
+    pinId = nil
+  elseif pinId == nil and source == "ping" then
+    windowId = windows[1] and windows[1].id
+    pinId = windowId == nil and pinsNotRunning()[1] or nil
   end
-  if type(noctalia.state) == "table" and type(noctalia.state.set) == "function" then
-    noctalia.state.set("menuTarget", menuTargetSnapshot())
+  local key = windowId or (pinId and "pin:" .. pinId) or nil
+  local wasOpen = menuIsOpen()
+  closeMenu()
+  if wasOpen and (key == nil or key == openMenuKey) then
+    noctalia.log("scrolling-taskbar: menu close via " .. tostring(source))
+    return
   end
-  if type(noctalia.layer) == "table" and type(noctalia.layer.show) == "function" then
-    local left = menuLeftMargin()
-    if type(noctalia.layer.configure) == "function" then
-      noctalia.layer.configure("menu", { margins = { top = MENU_TOP, left = left } })
-    end
-    if type(noctalia.log) == "function" then
-      noctalia.log("scrolling-taskbar: menu show via " .. tostring(source)
-        .. " left=" .. tostring(left))
-    end
-    noctalia.layer.show("dismiss")
-    noctalia.layer.show("menu")
-    -- Set only AFTER the shows: the menu runtime reads the target on birth,
-    -- and a pre-show flag would let a hide-path race mark a closed menu open.
-    if type(noctalia.state) == "table" and type(noctalia.state.set) == "function" then
-      noctalia.state.set("menuOpen", true)
-    end
+  local target = menuTargetSnapshot(windowId, pinId)
+  if target == nil then
+    return
   end
+  target.owner = ownerToken
+  target.pins = pinnedIds
+  noctalia.state.set("menuTarget", target) -- before the toggle: onOpen reads it
+  openMenuKey = key
+  noctalia.state.set("menuOpen", true)
+  noctalia.togglePanel(MENU_PANEL)
+  noctalia.log("scrolling-taskbar: menu open via " .. tostring(source) .. " on " .. key)
 end
 
 -- Step 8: a wheel scroll over a window tile cycles that tile's app windows
@@ -1954,9 +2187,16 @@ function onScroll(axis, steps, startsGesture)
   if #peers == 0 then
     return
   end
+  -- Step from the app's focused window: the hovered tile never changes while
+  -- the pointer rests on it, so stepping from there reached its neighbours
+  -- only. The hovered window is the start when the app has no focus yet.
   local index = 1
   for i, id in ipairs(peers) do
-    if id == hoveredWindowId then
+    local peer = windowById(id)
+    if peer ~= nil and peer.active == true then
+      index = i
+      break
+    elseif id == hoveredWindowId then
       index = i
     end
   end
@@ -1995,8 +2235,10 @@ function onPinDrop(payload, value)
     return
   end
   local newPins = applyPinReorder(pinnedIds, payload, value)
+  dropGeneration = dropGeneration + 1
   if newPins == nil then
-    return -- no-op or stale drop: no write
+    render() -- a no-op or stale drop writes nothing, only the gap closes
+    return
   end
   local old = pinnedIds
   pinnedIds = newPins
@@ -2004,6 +2246,9 @@ function onPinDrop(payload, value)
   if not persistPinOrder(newPins) then
     pinnedIds = old
     render()
+  elseif type(noctalia) == "table" and type(noctalia.state) == "table"
+      and type(noctalia.state.set) == "function" then
+    noctalia.state.set("pinOrder", newPins)
   end
 end
 
@@ -2041,10 +2286,10 @@ function onIpc(event, payload)
       end
       extra = " pins=" .. joined
     elseif payload == "menu" then
-      -- Step 23 test hook: drive the widget's layer.show path without a
-      -- pointer gesture (the journal line is the readout).
-      showMenuLayer("ping")
-      extra = " menu=show"
+      -- Test hook: open/close the menu without a pointer gesture (the journal
+      -- line is the readout).
+      toggleMenu("ping")
+      extra = " menu=toggle"
     elseif payload == "hover" then
       -- Step 24a test hook: the script-side hover target (hoveredWindowId,
       -- fed by the tiles' onHover enter/leave - the same dispatcher enter
@@ -2054,7 +2299,7 @@ function onIpc(event, payload)
       if type(noctalia) == "table" and type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: hover="
           .. (w and (tostring(w.id) .. " " .. tostring(w.app_id) .. " " .. tostring(displayName(w)))
-            or "-"))
+            or hoveredPinId and "pin " .. hoveredPinId or "-"))
       end
       extra = " hover=" .. tostring(hoveredWindowId or "-")
     else

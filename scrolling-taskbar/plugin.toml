@@ -19,33 +19,24 @@
 # show_tooltips) follow the same pattern. Step 20: the active
 # dot scales with icon_size (built-in dot-to-icon proportion) instead of a
 # fixed 5px. Step 21: uniform tile gaps - adjacent gaps = item_spacing, via
-# half-gap tile padding and zero-width drag slots; 2026-12-21 separator: the
-# running->pin boundary carries a 1px hairline on an itemSpacing-wide span
+# half-gap tile padding and invisibly thin drag slots; 2026-12-21 separator: the
+# running->pin boundary carries a 1px hairline on a span of half an itemSpacing
 # between the two half-gap paddings. Step 22: the icon column is centred in the pill
 # interior and the dot overlaps the icon bottom (stock placement) instead of
-# stacking below it. Step 23: the right-click menu - a [[layer]] popup shown
-# by the widget's onRightClick. Step 24: real menu entries (pin/unpin,
-# minimise/restore, close, close-all) wired to the tile actions; the menu
-# closes on pick (Esc stays a documented platform gap: no layer key path).
-# Step 24a: the menu watches "menuTarget" - the layer host's show is a no-op
-# while shown, so a later right-click would otherwise keep the first show's
-# target. Step 25: that watcher now TOGGLES (any publish while shown hides -
-# re-right-click closes, same tile or any), and a second [[layer]] "dismiss"
-# (menu-dismiss.luau, full-area catcher under the menu) closes on any left
-# click outside the popup. Follow-up 2026-12-20: the menu's left margin
-# follows the clicked tile (the widget configures it from its own strip-layout
-# math before show), and a right-click on a pinned-not-open end tile opens
-# the menu with the pin toggle (Unpin). Same day: the icon_size/item_spacing
-# defaults became 16 (user: "make icon size 16 and spacing 16 the default").
+# stacking below it. Step 23/24: the right-click menu (pin/unpin, app actions,
+# minimise/restore, close, close-all). Since 0.23.0 it is a [[panel]]: the host
+# places it at the click and attaches it to the bar or floats it. The
+# icon_size/item_spacing defaults became 16 on 2026-12-20 (user: "make icon size
+# 16 and spacing 16 the default").
 
 id          = "local/scrolling-taskbar"
 name        = "Scrolling Taskbar"
-version     = "0.21.0"
+version     = "0.24.0"
 plugin_api  = 54
 author      = "local"
 license     = "MIT"
 icon        = "columns-3"
-description = "Taskbar that replaces the built-in one: live windows ordered by scrolling-layout position, pinned-not-open apps dimmed at the end; right-click opens a layer menu (pin/unpin, minimise/restore, close, close-all; closes on pick, outside click or re-right-click - Noctalia 5.8.0 has no native widget context menu and no layer key path for Esc)."
+description = "Taskbar that replaces the built-in one: live windows ordered by scrolling-layout position, pinned-not-open apps dimmed at the end; right-click opens a menu like the stock taskbar's (pin/unpin, app actions, minimise/restore, close, close-all), attached to the bar or floating."
 
 # Icon/tile edge in px; the tile width and the width-budget math follow it.
 # Built-in parity: the built-in taskbar scales icons relatively (icon_scale
@@ -64,8 +55,8 @@ max             = 48
 # Gap between tiles in the strip, px. Default 16 (user request 2026-12-20,
 # the 16 look; the built-in default is 4). Step 21: every adjacent gap equals
 # this (windows, pins, running->pin boundary) - carried as half-gap padding
-# on each tile; the drag slots are zero-width; the separator hairline at the
-# running->pin boundary occupies an itemSpacing-wide span between paddings.
+# on each tile; the drag slots take no visible room; the separator hairline at the
+# running->pin boundary occupies half an itemSpacing between paddings.
 [[setting]]
 key             = "item_spacing"
 type            = "int"
@@ -163,55 +154,18 @@ entry = "taskbar.luau"
   [widget.actions]
   middle = "none"
 
-# Step 23/24: the right-click menu layer. The widget's showMenuLayer publishes
-# the target window through noctalia.state ("menuTarget") and shows it; the
-# entries (pin/unpin, minimise/restore, close, close-all) act and hide the
-# layer on pick. Follow-up step 5: the left margin is NOT fixed - the widget
-# sets it with noctalia.layer.configure (margins.left = base + the hovered
-# tile's in-strip offset, top re-stated: the patch replaces all four sides)
-# right before show, so the surface is born under the clicked tile; the
-# margins below are the base/fallback (crop-measured here: base = tile0 left
-# edge 17, top = capsule bottom 33 - step 7b). Pointer
-# coords still never reach the widget (step 13) - the strip layout math gives
-# the offset. keyboard stays "none": v5.8.0 layers deliver keys only to
-# ui.pixelStream (ui_tree_reconciler kPixelStream), so Esc cannot reach the
-# script anyway, and an on-demand layer would take seat focus and darken the
-# bar's active dot (umbriel layer_surface.cpp focus-on-map).
-[[layer]]
-id    = "menu"
-entry = "menu.luau"
-layer = "overlay"
-anchors = ["top", "left"]
-margins = { top = 33, left = 17 }
-# Menu-fix 2 (retest 1): the bar capsule reserves 33px of top edge as an
-# exclusive zone; with exclusive_zone = 0 umbriel places this surface inside
-# the usable area (below the bar reserve), so margins.top = 33 landed the
-# menu at y66, 33px under the bar. -1 = overlay ignoring other surfaces'
-# zones (layer-shell semantics), making margins.top count from the screen
-# top: 33 = capsule bottom border + 1.
-exclusive_zone = -1
-keyboard = "none"
-click_through = false
-output = "focused"
-
-# Step 25: the outside-click dismiss catcher, shown together with the menu
-# (showMenuLayer shows "dismiss" then "menu"). layer "top" keeps it under the
-# menu's "overlay" surface whatever the map order; the top margin clears the
-# bar strip (user thickness 25) so tile right-clicks still reach the widget -
-# the re-right-click toggle lives in the widget's menuOpen flag (taskbar.luau
-# showMenuLayer). Any left click in the covered area hides menu+catcher
-# (menu-dismiss.luau onClick); reach measured full-area 2026-12-23 (surface
-# (8,50)-(2552,1430) on a 2560x1440 output, hover+click probes at depth).
-# keyboard
-# stays "none" (no seat focus, no darkened active dot); containers accept
-# BTN_LEFT only, so right-clicks here are swallowed - documented limit.
-[[layer]]
-id    = "dismiss"
-entry = "menu-dismiss.luau"
-layer = "top"
-anchors = ["top", "bottom", "left", "right"]
-margins = { top = 25 }
-exclusive_zone = 0
-keyboard = "none"
-click_through = false
-output = "focused"
+# The right-click menu (menu.luau). Being a panel, it gets Noctalia's standard
+# panel settings on the plugin's settings page without declaring them: Placement
+# (Attached / Floating), Open Near Clicked Widget, and Position and Layer when
+# floating. The keys below are only their defaults. open_near_click puts it at
+# the click; toggleMenu in taskbar.luau opens it. max_height is what a
+# "content" panel has to reserve: 640 fits 18 rows.
+[[panel]]
+id              = "menu"
+entry           = "menu.luau"
+width           = 270
+height          = "content"
+max_height      = 640
+placement       = "attached"
+position        = "auto"
+open_near_click = true
