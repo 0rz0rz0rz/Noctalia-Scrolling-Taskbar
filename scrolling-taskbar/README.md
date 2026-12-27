@@ -1,32 +1,30 @@
 # Scrolling Taskbar
 
-A taskbar for the Umbriel scrolling layout: one icon per open window, in the
-order the windows sit on screen, and your pinned apps dimmed at the end.
+A taskbar for Umbriel's scrolling layout: one icon per open window, in the order the
+windows sit on screen, and your pinned apps dimmed at the end. Move a window and its icon
+moves along; drag an icon and its window moves.
 
 ![Moving a window across the screen: its taskbar icon moves along](screenshots/sorting.gif)
 
-*Move a window and its icon moves with it. Top: the taskbar, enlarged. Below: the screen.*
+*Top: the taskbar, enlarged. Below: the screen.*
 
 ## Plugin
 
 | Field | Value |
 | --- | --- |
-| ID | `local/scrolling-taskbar` |
+| ID | `0rz0rz0rz/scrolling-taskbar` |
 | Entries | Bar widget: `taskbar`; panel: `menu` |
+| Version | `0.25.0` |
+| Needs Noctalia | `5.8.0` or newer (plugin API 54) |
+| Made for Umbriel | `1.1.0` |
 
 ## Requirements
 
-- Noctalia 5.x with plugin API 54 or newer (built and tested on 5.8.0).
-- The Umbriel compositor: the taskbar reads the window positions from its
-  scrolling layout.
-- `gtk-launch` starts pinned apps.
-
-## Automatic sorting
-
-The icons always follow the window positions: by workspace, then column from left to
-right, then row from top to bottom. Move, open or close a window and the taskbar
-matches. Floating windows come last, by their position on screen. To keep the order
-Umbriel reports instead, turn off **Position sort** (`auto_sort`).
+- Noctalia 5.8.0 or newer (plugin API 54).
+- `umbriel`, the compositor: the taskbar reads the window positions of its scrolling
+  layout. In another session it shows no windows.
+- `sh`, `setsid` (util-linux) and `gtk-launch` (GTK 3) start pinned apps.
+- `noctalia` on `PATH`: Pin and Unpin save the pin list with it.
 
 ## Usage
 
@@ -38,77 +36,95 @@ Add the **Scrolling Taskbar** widget (`taskbar`) to a bar in Settings → Bar.
 | Middle-click | Closes it | - |
 | Right-click | Opens the menu | Opens the menu |
 | Scroll | Cycles through the app's windows | - |
-| Drag | - | Moves it to another place |
+| Drag | Moves the window | Moves the pin |
 
 - **Several windows**: a pinned app with more than one window shares one icon with
   a count. It acts on the app's focused window, else on the leftmost one.
 - **Marks on an icon**: a dot for the focused window, a small minus badge for a
-  minimized one, a dot in the palette's error color for one that asks for
-  attention.
-- **Errors**: a launch or window action that fails shows a message on the bar for
-  up to 4 seconds.
+  minimized one, a dot in the error color for one that asks for attention.
+- **+N**: icons that do not fit are hidden, and **+N** at the end counts them. Click it
+  for a list, and pick a window to focus it or a pinned app to launch it. The focused
+  window always keeps its icon.
 
-## Reordering pinned apps
+This command opens the same list with all windows, for a keybind for example:
+
+```sh
+noctalia msg panel-toggle 0rz0rz0rz/scrolling-taskbar:menu
+```
+
+### Sorting
+
+The icons follow the window positions: by workspace, then column from left to right, then
+row from top to bottom. Floating windows come last, by their position on screen.
+
+### Moving windows
+
+![Dragging a window's icon to a new place: the window moves there](screenshots/moving.gif)
+
+Drag the icon of an open window. A gap opens where it will land; letting go off the bar
+cancels. The window moves within its workspace, and with its whole column when windows are
+stacked. Floating windows and icons with a count cannot be dragged.
+
+### Reordering pinned apps
 
 ![Dragging a pinned app to a new place on the taskbar](screenshots/drag.gif)
 
-Drag the icon of a pinned app that is not open. A gap opens where it will land.
-Letting go off the bar cancels. The order is saved and is the same on every bar with
-this taskbar.
+Drag the icon of a pinned app that is not open. The order is saved and is the same on
+every bar with this taskbar.
 
-## Right-click menu
+### Right-click menu
 
 ![Right-click menu attached to the bar](screenshots/menu.png)
 
 It offers pin/unpin, the app's own actions ("New Window", ...), minimise/restore,
 close and close all, whichever apply. Close it by picking an entry, with Esc, by
-clicking anywhere outside, or by right-clicking the same icon again. Right-clicking
-another icon moves it there.
-
-**Attached or floating**: Settings → Plugins → gear on the plugin row →
-**Placement**. **Attached** (default) grows out of the bar, **Floating** is a
-separate card near it. Noctalia also offers **Open Near Clicked Widget**, and
-**Position** and **Layer** for the floating menu. In the config file these are
-`menu_placement`, `menu_open_near_click`, `menu_position` and `menu_layer` under
-`[plugin_settings."local/scrolling-taskbar"]`.
+clicking elsewhere, or by right-clicking the same icon again.
 
 ## Settings
 
-Plugin-level, edited under Settings → Plugins (gear on the plugin row):
+Under Settings → Plugins, with the gear next to the plugin:
 
-| Key                      | Default | Meaning                                               |
-| ------------------------ | ------- | ----------------------------------------------------- |
-| `icon_size`              | 16      | Icon/tile edge in px                                  |
-| `item_spacing`           | 16      | Gap between tiles in px                               |
-| `pinned_opacity`         | 0.5     | Dimming for pinned-not-open tiles (0-1)               |
-| `show_active_indicator`  | true    | Dot overlapping the focused window's icon             |
-| `active_indicator_color` | primary | Palette role token or `#RRGGBB`                       |
-| `auto_sort`              | true    | Order tiles by scrolling-layout position              |
-| `scroll_cycle`           | true    | Wheel over a tile cycles the app's windows            |
-| `merge_multi_window`     | true    | One tile with a count per multi-window pin            |
-| `show_tooltips`          | false   | Window titles and hints as hover tooltips             |
-| `middle_click_close`     | true    | Middle-click on a tile closes its window; off = no-op |
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `icon_size` | `int` | `16` | Size of the icons in pixels, 12 to 48. |
+| `item_spacing` | `int` | `16` | Space between two icons in pixels, 0 to 48. |
+| `pinned_opacity` | `double` | `0.5` | Opacity of pinned apps that are not open, 0 to 1. |
+| `show_active_indicator` | `bool` | `true` | Dot on the focused window's icon. |
+| `active_indicator_color` | `color` | `primary` | Color of that dot: a theme color or `#RRGGBB`. |
+| `auto_sort` | `bool` | `true` | Order the icons by window position. Off: the last focused window first. |
+| `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |
+| `scroll_cycle` | `bool` | `true` | Scrolling over an icon cycles through the app's windows. |
+| `merge_multi_window` | `bool` | `true` | One icon with a count for a pinned app with several windows. |
+| `show_tooltips` | `bool` | `false` | Window titles and hints when hovering an icon. |
+| `middle_click_close` | `bool` | `true` | Middle-click closes the window. |
 
-## Strip width
+Noctalia adds its own settings for the menu: **Placement** (**Attached** to the bar, or a
+**Floating** card), **Open Near Clicked Widget**, and **Position** and **Layer** when
+floating.
 
-There is nothing to set. Icons that do not fit are hidden from the end, never cut
-off, and the focused window's icon always stays visible.
+## Troubleshooting
 
-The available width is worked out from the live bar config:
-
-- It is the space of the widget's section (start, center or end) minus the other
-  widgets in it, the gaps between them and a 32px safety margin. Widget widths are
-  estimates by type, because Noctalia does not report the real ones.
-- If the focused window would be hidden, the row slides along until it shows. The
-  order of the icons never changes.
-- With this taskbar on two enabled bars of the same orientation, both use the
+- **Icons are hidden although there is room**: Noctalia does not tell a widget how much
+  room it has, so the taskbar estimates it from the bar's settings and the other widgets
+  next to it. With this taskbar on two enabled bars of the same orientation, both use the
   first bar's numbers.
+- **"... was rejected" or "could not launch ..." on the bar**: Umbriel refused the action,
+  or `gtk-launch` does not know the app. The message goes away after 4 seconds, or
+  as soon as a window changes.
+- **A pinned app stays dimmed while it is open**: its window reports another app id than
+  its desktop file. Right-click the window's own icon and pin that instead.
+- **Upgrading from 0.24 or older**: the ID was `local/scrolling-taskbar`. Enable the plugin
+  again, add its widget to the bar again, and set changed settings again. Pins and their
+  order are kept.
 
 ## Notes
 
-- Pins are shared with Noctalia's built-in taskbar (`widget.taskbar.pinned`). Pin
-  and Unpin change that setting; dragging does not. The order is kept in
-  `pin-order.json` in the plugin's data folder.
-- App actions come from `<app id>.desktop` in the XDG data dirs, with their
-  untranslated names.
-- The plugin does not use the network.
+- **Files read**: `<app id>.desktop` in the XDG data folders, for an app's own actions in
+  the menu (names stay untranslated).
+- **Files written**: `pin-order.json` in the plugin's data folder.
+- **Noctalia's config**: pins are shared with the built-in taskbar
+  (`widget.taskbar.pinned`). Pin and Unpin change that setting, dragging does not.
+- **Processes**: `sh`, `setsid` and `gtk-launch` for a pinned app, `noctalia msg config-set`
+  for Pin and Unpin, and the command of the app action you pick.
+- **Network**: none.
+- MIT License, see `LICENSE`.

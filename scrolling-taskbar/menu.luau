@@ -1,30 +1,16 @@
 --!nonstrict
--- The right-click menu: the plugin's [[panel]] "menu" (plugin.toml). The host
--- does what a script cannot: it opens the panel at the real click position,
--- attaches it to the bar or floats it (Settings -> Plugins -> Placement), draws
--- the card with its shadow and animation, and closes it on Esc or an outside
--- click. This script only fills in the rows.
+-- The right-click menu, and the list behind "+N": the plugin's panel "menu" (plugin.toml).
+-- The host opens it at the click, attached to the bar or floating, draws the card around
+-- it, and closes it on Esc or a click elsewhere. This script fills in the rows.
 --
--- taskbar.luau's toggleMenu publishes the clicked tile ("menuTarget", a plain
--- table) and toggles the panel; onOpen reads it. The runtime outlives a close,
--- so everything per-menu is reset in onOpen. "menuOpen" tells the widget whether
--- the next toggle opens or closes.
+-- The widget (toggleMenu in taskbar.luau) puts what was clicked into the state value
+-- "menuTarget" and toggles the panel; onOpen reads it. The script lives on after a close,
+-- so onOpen resets everything. "menuOpen" tells the widget whether the panel is open.
 --
--- Rows mirror the built-in taskbar's per-window menu (openTaskContextMenu,
--- taskbar_widget.cpp:3133-3200; labels from assets/translations/en.json):
--- Pin/Unpin, the app's desktop actions (the widget reads them from the
--- .desktop file), Minimise/Restore, separator, Close, Close All (only when the
--- app has >1 window). A pinned-not-open tile has the pin toggle and the desktop
--- actions only. Pin/Unpin writes the membership set (widget.taskbar.pinned)
--- through `noctalia msg config-set`; the widget's onConfigChanged then
--- reconciles the order file - the built-in's own path (setEntryPinned), with its
--- known bar-reload side effect. The config write is the only persistent route:
--- the order file alone would be re-filtered by the config membership set at the
--- next load (taskbar.luau loadPinOrder).
+-- The rows are those of the built-in taskbar's menu.
 
--- The host exposes tr() only as noctalia.tr (luau_host.cpp kNoctaliaBaseLib);
--- the replica harnesses stub a local `tr` before this source, so capture it
--- before shadowing. In a bare `luau` run the key itself is the label.
+-- tr() exists only as noctalia.tr. The tests define a bare one; without either, the key
+-- itself is shown.
 local _stubTr = tr
 local function tr(key, subst)
   if type(noctalia) == "table" and type(noctalia.tr) == "function" then
@@ -43,14 +29,16 @@ local function setMenuOpen(open)
   end
 end
 
--- The target the widget published right before the toggle; nil for a
--- missing or invalid one. Follow-up step 6: a pinned-not-open end tile
--- publishes { pin = <id> } (no window id - there is no window).
+-- What the widget published, nil when it is unusable: a window { id = }, a pinned app
+-- that is not running { pin = }, or the hidden tiles { hidden = }.
 local function validTarget(t)
   if type(t) ~= "table" then
     return nil
   end
   if type(t.id) == "string" and t.id ~= "" then
+    return t
+  end
+  if type(t.hidden) == "table" and #t.hidden > 0 then
     return t
   end
   if type(t.pin) == "string" and t.pin ~= "" then
@@ -78,8 +66,7 @@ local function windowAction(actionName, ids)
   end
 end
 
--- Pin matching mirrors taskbar.luau normalizeAppId (case + ".foo"/-wrapped
--- forms), so the toggle finds the config id matching the window's app.
+-- The same form of an app id as normalizeAppId in taskbar.luau.
 local function normalizeAppId(value)
   local s = string.lower(value)
   s = string.gsub(s, "^%.", "")
@@ -87,8 +74,7 @@ local function normalizeAppId(value)
   return s
 end
 
--- The membership list as a TOML array literal (double-quoted strings; the
--- config-set value is parsed as TOML - shell.mdx "config-set").
+-- The pin list as a TOML array, which is what config-set takes.
 local function pinsTomlArray(list)
   local parts = {}
   for _, id in ipairs(list) do
@@ -99,10 +85,9 @@ local function pinsTomlArray(list)
   return "[" .. table.concat(parts, ", ") .. "]"
 end
 
--- Pin/Unpin: toggle the app's membership in widget.taskbar.pinned through
--- the config-set CLI (the only config-write route plugins have). The widget
--- reacts via onConfigChanged (loadPinOrder reconciles the order file with
--- the new membership set); the menu never touches the order file itself.
+-- Pins or unpins the app in the built-in taskbar's list, widget.taskbar.pinned. The only
+-- way a plugin can write the config is Noctalia's command line. The widget hears about
+-- the change and updates its own order file.
 local function togglePin(appId)
   if type(noctalia) ~= "table" or type(noctalia.runAsync) ~= "function" then
     return
@@ -136,8 +121,8 @@ local function togglePin(appId)
     pinsTomlArray(out) })
 end
 
--- A desktop action ("New Window", ...): Exec comes from the app's own desktop
--- file with the field codes already resolved (taskbar.luau desktopActions).
+-- A desktop action such as "New Window". The widget has read its command from the app's
+-- desktop file and filled in the placeholders.
 local function launchAction(action)
   if type(noctalia) ~= "table" then
     return
@@ -149,14 +134,22 @@ local function launchAction(action)
   end
 end
 
--- The stock menu's rows (taskbar_widget.cpp:3133-3200): pin/unpin, the app's
--- desktop actions, one minimise/restore row per window that supports it (with
--- the window title when there are several), a separator, Close, and Close All
--- for more than one window. A pinned-not-open tile has no window rows.
+-- The rows for the target. Minimise/Restore has one row per window that can do it, with
+-- the title when there are several. Close All needs more than one window.
 local function buildRows()
   local rows = {}
   local function add(key, text, run)
     rows[#rows + 1] = { key = key, text = text, run = run }
+  end
+  if type(target.hidden) == "table" then
+    for i, entry in ipairs(target.hidden) do
+      add("hidden" .. i, entry.title, function()
+        windowAction(entry.pin and "launch" or "window-focus", { entry.pin or entry.id })
+      end)
+      rows[#rows].icon = entry.icon
+      rows[#rows].iconSlot = true
+    end
+    return rows
   end
   if type(target.appId) == "string" and target.appId ~= "" then
     add("pin", target.pinned == true and tr("menu.unpin") or tr("menu.pin"),
@@ -190,8 +183,7 @@ local function buildRows()
   return rows
 end
 
--- The stock context menu's rows (lib/ui/controls/context_menu.cpp, style.h): 32px
--- rows of 13px text, 10px separators and a "hover" fill. The card is the host's.
+-- Sizes of the built-in context menu.
 local ROW_HEIGHT = 32
 local ROW_PADDING = 8
 local SEPARATOR_HEIGHT = 10
@@ -199,6 +191,10 @@ local FONT_SIZE = 13
 local ROW_RADIUS = 9
 -- plugin.toml width 270 - the host's 14px card padding and the row padding.
 local TEXT_WIDTH = 270 - 2 * (14 + ROW_PADDING)
+
+local ICON_SIZE = 16
+local ICON_GAP = 8
+local MAX_ROWS = 18 -- what plugin.toml's max_height holds; a longer list scrolls
 
 local function rowRadius()
   local ok, scale = pcall(noctalia.getSetting, "shell.corner_radius_scale")
@@ -226,11 +222,27 @@ local function render()
       })
     else
       local hovered = row.key == hoveredKey
+      local color = hovered and "on_hover" or "on_surface"
+      local content = {}
+      if row.iconSlot then
+        content[1] = row.icon
+          and ui.image({ ["path"] = row.icon, ["width"] = ICON_SIZE, ["height"] = ICON_SIZE,
+            ["fit"] = "contain" })
+          or ui.glyph({ ["name"] = "app-window", ["size"] = ICON_SIZE, ["color"] = color })
+      end
+      content[#content + 1] = ui.label({
+        ["text"] = row.text,
+        ["fontSize"] = FONT_SIZE,
+        ["color"] = color,
+        ["maxWidth"] = TEXT_WIDTH - (row.iconSlot and ICON_SIZE + ICON_GAP or 0),
+        ["maxLines"] = 1,
+      })
       children[i] = ui.row({
         ["key"] = row.key,
         ["height"] = ROW_HEIGHT,
         ["paddingH"] = ROW_PADDING,
         ["align"] = "center",
+        ["gap"] = ICON_GAP,
         ["radius"] = radius,
         ["fill"] = hovered and "hover" or nil,
         ["onHover"] = "onMenuHover",
@@ -238,18 +250,14 @@ local function render()
           row.run()
           panel.close()
         end,
-      }, {
-        ui.label({
-          ["text"] = row.text,
-          ["fontSize"] = FONT_SIZE,
-          ["color"] = hovered and "on_hover" or "on_surface",
-          ["maxWidth"] = TEXT_WIDTH,
-          ["maxLines"] = 1,
-        }),
-      })
+      }, content)
     end
   end
-  panel.render(ui.column({ ["align"] = "stretch" }, children))
+  local list = ui.column({ ["align"] = "stretch" }, children)
+  if #rows > MAX_ROWS then
+    list = ui.scroll({ ["height"] = MAX_ROWS * ROW_HEIGHT }, { list })
+  end
+  panel.render(list)
 end
 
 function onMenuHover(state, key)
@@ -261,11 +269,36 @@ function onMenuHover(state, key)
   render()
 end
 
+-- Opened with `noctalia msg panel-toggle`, so for no icon: all open windows, in the
+-- order of the taskbar.
+local function windowList()
+  local list = {}
+  local windows = noctalia.state.get("lastWindows")
+  for _, w in ipairs(type(windows) == "table" and windows or {}) do
+    local appId = type(w.app_id) == "string" and w.app_id or ""
+    local icon = nil
+    if appId ~= "" and not string.find(appId, "/", 1, true) then
+      icon = noctalia.appIconPath(appId, ICON_SIZE)
+    end
+    list[#list + 1] = {
+      id = w.id,
+      title = type(w.title) == "string" and w.title ~= "" and w.title or appId,
+      icon = icon,
+    }
+  end
+  return #list > 0 and { hidden = list } or nil
+end
+
 function onOpen()
   hoveredKey = nil
-  target = validTarget(noctalia.state.get("menuTarget"))
+  -- The widget sets "menuOpen" before it toggles the panel.
+  if noctalia.state.get("menuOpen") == true then
+    target = validTarget(noctalia.state.get("menuTarget"))
+  else
+    target = windowList()
+  end
   if target == nil then
-    panel.close() -- opened by id before any tile was right-clicked
+    panel.close()
     return
   end
   setMenuOpen(true)

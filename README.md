@@ -12,11 +12,16 @@ and your pinned apps dimmed at the end.
   and row. Move, open or close a window and the taskbar matches.
 - **Mouse**: click to focus, minimize or restore, middle-click to close, scroll to
   cycle an app's windows.
-- **Pinned apps**: click to launch, drag the icon to reorder. Several windows of a
+- **Drag an icon** to move its window on the screen.
+- **Pinned apps**: click to launch, drag to reorder. Several windows of a
   pinned app share one icon with a count.
 - **Right-click menu** like the stock taskbar's, attached to the bar or floating.
-- **Always fits**: icons that do not fit are hidden, never cut off, and the focused
+- **Always fits**: icons that do not fit go into a **+N** list at the end, and the focused
   window stays visible.
+
+Drag an icon and its window moves:
+
+![Dragging a window's icon to a new place: the window moves there](scrolling-taskbar/screenshots/moving.gif)
 
 Drag a pinned app to reorder it:
 
@@ -31,9 +36,10 @@ Usage, all settings and the menu options are in the
 
 ## Requirements
 
-- Noctalia 5.x with plugin API 54 or newer (built and tested on 5.8.0).
+- Noctalia 5.8.0 or newer (plugin API 54).
 - The Umbriel compositor: the taskbar reads the window positions from its
   scrolling layout.
+- `gtk-launch` and `setsid` to start pinned apps.
 
 ## Install
 
@@ -47,7 +53,7 @@ The repo root is the plugin source root: the scanner reads
    `https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar`
 2. Enable **Scrolling Taskbar** with its toggle.
 3. Add the bar widget from the add-widget picker (id
-   `local/scrolling-taskbar:taskbar`).
+   `0rz0rz0rz/scrolling-taskbar:taskbar`).
 
 **Download / clone + path source:**
 
@@ -62,30 +68,34 @@ Command-line equivalents:
 noctalia msg plugins source add scrolling-taskbar git https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar
 # or a path source:
 noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Taskbar
-noctalia msg plugins enable local/scrolling-taskbar
+noctalia msg plugins enable 0rz0rz0rz/scrolling-taskbar
 ```
 
-## Layout (for contributors)
+Coming from 0.24 or older? The ID was `local/scrolling-taskbar`: enable the plugin and add
+its widget again. Pins and their order are kept.
 
-- `scrolling-taskbar/` is the plugin:
-  - `plugin.toml`: manifest, id `local/scrolling-taskbar`
-  - `taskbar.luau`: the bar widget
-  - `menu.luau`: the right-click menu panel
-  - `translations/en.json`: every user-visible string, used through tr()/trp()
-  - `README.md`, `screenshots/`, `thumbnail.webp`: the manual and its images.
-    Noctalia's plugin page only shows images stored inside the plugin folder, and
-    only the first frame of a GIF, so the GIFs start in the middle of the action.
-- The source root is a container of plugin subdirs: the scanner only reads
-  `<subdir>/plugin.toml`. Never move plugin.toml to the repo root.
+## Development
 
-## Testing
+| Path | What it is |
+| --- | --- |
+| `scrolling-taskbar/` | the plugin: `plugin.toml`, `taskbar.luau` (bar widget), `menu.luau` (menu and lists), `translations/en.json`, manual, images |
+| `tests/` | the plugin's scripts behind a mock Noctalia host, with made-up windows (`windows.json`) |
+| `tools/check.py` | runs every check; GitHub runs it on each push |
 
-- Offline (no bar reload needed), from the repo root:
-  `luau scrolling-taskbar/taskbar.luau` and `luau scrolling-taskbar/menu.luau`
-  (syntax + bare run).
-- The author also runs manifest checks, a translation key-sync check, and
-  host-mocking replica tests from a local probes folder; they are
-  development-only and not part of this repo.
+```sh
+python tools/check.py                # everything
+python tools/check.py menu drag      # only tests/test_menu.py and tests/test_drag.py
+```
+
+It needs Python 3.11+ and [`luau`](https://github.com/luau-lang/luau/releases), and also
+uses `ruff`, `noctalia plugins lint` and the community repository's validator when they
+are there. To run the plugin from a checkout, add the repository folder as a path source.
+After a change to `plugin.toml`, run `noctalia msg config-reload`.
+
+- Keep `plugin.toml` inside `scrolling-taskbar/`: Noctalia looks for plugins in the
+  subfolders of a source.
+- Noctalia's plugin page shows only images inside the plugin folder, and only the first
+  frame of a GIF, so the GIFs start in the middle of the action.
 
 ## License
 

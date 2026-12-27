@@ -1,60 +1,20 @@
 --!nonstrict
--- Scrolling Taskbar widget (steps 4-6: position sort + pinned apps).
+-- Scrolling Taskbar: the bar widget. menu.luau is its right-click menu.
 --
--- Subscribes to the compositor's `windows` event stream
--- (noctalia.compositor.subscribe, needs plugin_api 54) and renders the open
--- window titles in the bar. Umbriel sends full snapshots: every `windows`
--- event replaces the local list (umbriel docs/user/ipc.md "Event stream").
--- Step 4 orders the snapshot by scrolling-layout column/row (left to right);
--- step 5 adds the x/y fallback for floating/unslotted windows. Step 6 renders
--- through barWidget.render (declarative ui.* tree): one tile per window plus
--- pinned apps that are not running at the end - dimmed, click launches them
--- (gtk-launch). Running pinned apps simply join the position-sorted set; the
--- built-in taskbar's pin-first order does not apply here. Step 7 adds the
--- window click actions: left-click focuses a window, middle-click closes the
--- one under the pointer, both through noctalia.umbriel.action. Step 8 turns
--- the click into the built-in state toggle (restore minimized, focus
--- unfocused, minimize the focused window) and makes a wheel scroll over a
--- tile cycle that tile's app windows. Step 9 merges a pinned app's several
--- windows into ONE tile with a count, placed at the leftmost window's
--- position. Step 10 replaces the text labels with per-window app ICONS
--- (noctalia.appIconPath, window titles as tooltips) and marks the focused
--- window with a small dot under its icon in the palette primary color, like
--- the built-in taskbar's active indicator. Step 11 budgets the strip width:
--- the tile tail that does not fit the derived lane budget is hidden, so the
--- strip is never cut off at the bar edge. Step 12 makes the dimmed pinned
--- tiles drag-reorderable: the whole tile is a ui.dragSource (bar
--- drag-and-drop, plugin_api >= 38), thin ui.dropZone insertion slots sit
--- between them. Step 21 makes EVERY adjacent tile gap equal item_spacing:
--- the strip carries no container gap, each tile carries half the gap as
--- padding, and the drop slots are invisibly thin - the old 4px slot widened the
--- running->pin boundary to 2*spacing+4. Step 19 retry: a completed drop
--- persists the new order to
--- pin-order.json under noctalia.pluginDataDir() - NOT through
--- `noctalia msg config-set widget.taskbar.pinned`: a config write trips the
--- bar reload gate (bar.cpp:1522-1538) that destroys+recreates EVERY bar
--- widget (the drop flicker, user 2026-12-20; the built-in takes the
--- identical config path, so the rebuild is inherent to config-based
--- persistence). widget.taskbar.pinned stays the first-run seed + the
--- membership set; the file is the restart-persistent order store.
--- Step 14 declares the appearance
--- settings as plugin settings (plugin.toml [[setting]], Settings -> Plugins):
--- icon_size, item_spacing, pinned_opacity, show_active_indicator,
--- active_indicator_color. Step 15 declares the behavior settings the same
--- way: auto_sort (position sort on/off), scroll_cycle (step 8 wheel cycling
--- on/off), merge_multi_window (step 9 pinned merge on/off), show_tooltips
--- (step 10 hover tooltips on/off). The step-11 knobs max_width and
--- bar_reserve_px were REMOVED 2026-12-21 ("Remove both knobs"): the strip
--- budget is now derived from the live bar config, see stripBudgetPx below.
--- Drag rework (0.24.0): a pinned-not-open tile drags by its whole icon, see
--- pinTileNode. Step 26 (2026-12-21): a 1px hairline between the window
--- group and the pin group (user: separator between active and inactive
--- apps), drawn only when BOTH groups exist (separatorWidth).
--- Top level only defines state and guards sandbox calls, so plain
--- `luau taskbar.luau` still works as a syntax/top-level check.
--- Same tr()/trp() resolution as menu.luau: the host exposes them only as
--- noctalia.tr()/noctalia.trp() (no bare global); the replica harness stubs
--- are captured before shadowing; a bare `luau` run falls back to the key.
+-- noctalia.compositor.subscribe delivers a full list of the open windows on every
+-- change. The widget sorts it by the place of each window in the scrolling layout and
+-- draws one icon per window, then the pinned apps that are not running, dimmed.
+--
+--   data      windows, pinnedIds, and the settings (refreshAppearance)
+--   drawing   render(): displayTiles -> layoutWithMore -> one ui.* node per tile
+--   input     onTileHover / onHover say what is under the pointer; the clicks, the wheel
+--             and the menu act on that; onPinDrop and onWindowDrop finish a drag
+--
+-- Outside the host every host call is skipped, so `luau taskbar.luau` checks that the
+-- file loads, and the tests run it behind a mock host.
+--
+-- tr() and trp() exist only as noctalia.tr and noctalia.trp. The tests define bare ones;
+-- without either, the key itself is shown.
 local _stubTr, _stubTrp = tr, trp
 local function tr(key, subst)
   if type(noctalia) == "table" and type(noctalia.tr) == "function" then
@@ -78,42 +38,36 @@ end
 local windows = {}        -- latest `windows` snapshot, ordered by layout position
 local pinnedIds = {}      -- pin list in configured order, read-only (widget.taskbar.pinned)
 local pinOpacity = 0.5    -- dimming for pinned-but-not-running tiles
--- Step 14: appearance settings, declared as plugin settings in plugin.toml
--- ([[setting]], edited under Settings -> Plugins) and read via
--- noctalia.getConfig in refreshAppearance(). The locals start at hard-coded
--- fallbacks; the host seeds the plugin.toml manifest defaults into getConfig,
--- so the live bar follows the manifest (icon_size/item_spacing default 16 and
--- show_tooltips false since 2026-12-20 differ from the fallbacks on purpose).
+-- Settings (plugin.toml, read in refreshAppearance). The host fills in the manifest's
+-- defaults; the values here only matter without one.
 local iconSize = 20                    -- icon_size: icon edge px; tile width follows
 local itemSpacing = 6                  -- item_spacing: gap between strip tiles, px
 local showActiveIndicator = true       -- show_active_indicator: dot under the active icon
 local activeIndicatorColor = "primary" -- active_indicator_color: dot fill, role or hex
--- Step 15: behavior settings, same plugin.toml [[setting]] pattern. The
--- locals start at the current behavior, so a host-less load is unchanged.
 local autoSort = true         -- auto_sort: order entries by window position
 local scrollCycle = true      -- scroll_cycle: wheel over a tile cycles its app
 local mergeMultiWindow = true -- merge_multi_window: pinned app's windows -> one tile
 local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
--- Usability step 3 (2026-12-22): same pattern, gates the step-7 close.
+local dragWindows = true -- drag_windows: dragging a window tile moves the window
 local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
 local debugText = nil     -- transient text set by the ping IPC hook
 local pingShown = false   -- that text is on the bar: the next update() takes it down
 local status = "loading"  -- loading | ready | unsupported | error | failed
 local errorMessage = ""
--- Usability step 5: transient failure label (launch/action), shown while
--- status == "failed"; the next windows event replaces it (no timer/clearing).
+-- The message of a failed launch or window action, shown while status == "failed".
 local statusMessage = nil
 -- Forward declaration: showFailure() (defined near launchPin, below) draws the
 -- label immediately; render itself is assigned next to its definition.
 local render
 local subscriptionId = nil
-local hoveredWindowId = nil -- step 7: window id of the tile under the pointer, for middle-click
+local hoveredWindowId = nil -- the window tile under the pointer
 -- Marks this runtime as the one a menu pick belongs to: with one widget per
 -- output, every instance sees the pick on the shared state channel.
 local ownerToken = tostring({}) .. "/" .. tostring(math.random())
 -- The pinned-not-open tile under the pointer: the right-click target, and the one
 -- tile whose drag source is switched on (pinTileNode).
 local hoveredPinId = nil
+local hoveredMore = false -- the "+N" tile is under the pointer
 
 local function displayName(w)
   if type(w.title) == "string" and w.title ~= "" then
@@ -141,14 +95,8 @@ local function layoutSlot(w)
   return nil
 end
 
--- Step 5: the unslotted tail (floating or other layout) orders by x, then y.
--- Umbriel reports x/y for every window: a slotted window its layout slot box,
--- a float its own position; the source says ordering a listing by these
--- positions then matches the strip or tile tree (umbriel
--- src/server/ipc_commands.cpp:988-1012). y breaks x ties: reading order is
--- left-to-right, top-to-bottom, and the unified-taskbar precedent sorts
--- order_x then order_y (model.luau:1049-1052). A window with no numeric x
--- keeps the snapshot order at the very end of the tail.
+-- Windows without a column (floating, or another layout) come after the others, by x and
+-- then y. A window without a position keeps its place at the very end.
 local function fallbackPos(w)
   if type(w.x) ~= "number" then
     return nil, nil
@@ -225,17 +173,10 @@ local function sortForLayout(list)
   return sorted
 end
 
--- Step 6: the built-in taskbar's pin list, the MEMBERSHIP SET of pinned apps
--- and the FIRST-RUN seed. getSetting watches every path read here; an edit
--- fires onConfigChanged(). Step 19 retry: the ORDER no longer lives here -
--- it is pin-order.json under noctalia.pluginDataDir() (loadPinOrder below);
--- the config value stays at the seed and goes stale after the first drop
--- (accepted limitation: the plugin is the taskbar). An external add/remove
--- still flows through: loadPinOrder reconciles the membership set on every
--- config change. Step 14: the dimming no longer reads
--- widget.taskbar.pinned_opacity - it is the plugin's own pinned_opacity
--- setting (refreshAppearance below). Returns nil when the key is absent:
--- that imposes no membership filter (the file order then stands alone).
+-- The pin list of the built-in taskbar. It says which apps are pinned, and gives the
+-- order on the first run; after that the order is in our own file (loadPinOrder).
+-- getSetting watches the path, so an edit fires onConfigChanged(). nil when the key is
+-- missing: then the file alone decides.
 local function readConfigPins()
   if type(noctalia) ~= "table" or type(noctalia.getSetting) ~= "function" then
     return nil
@@ -253,13 +194,10 @@ local function readConfigPins()
   return out
 end
 
--- Pin -> window matching: a subset of the built-in taskbar's rules
--- (taskbar_widget.cpp:553 taskMatchesDesktopEntry): case-insensitive id
--- match plus the ".foo-wrapped" style wrapper ids the icon resolver handles
--- (runtime-api.mdx appIconPath). The StartupWMClass / display-name fallbacks
--- need the desktop-entry database, which plugins cannot read; a window whose
--- app id matches neither form keeps its own tile while its pin stays dimmed
--- at the end.
+-- A window belongs to a pin when their ids match, ignoring case and the
+-- ".name-wrapped" form of wrapper scripts. The built-in taskbar also compares desktop
+-- entries, which plugins cannot read: a window that needs that gets its own tile, and
+-- the pin stays dimmed.
 local function normalizeAppId(value)
   local s = string.lower(value)
   s = string.gsub(s, "^%.", "")
@@ -289,17 +227,8 @@ local function pinsNotRunning()
   return tail
 end
 
--- Step 9: display tiles for the sorted windows. A PINNED app with several
--- windows collapses into ONE tile at its leftmost window's position (the
--- first sighting in the sorted list), carrying the window count; non-pinned
--- apps keep one tile per window, and a pinned app with a single window stays
--- a plain tile. Built-in precedent: applyPinnedMerge (taskbar_widget.cpp
--- :671-733) merges every pinned app into one tile carrying instanceCount.
--- Divergences (recorded in PLAN-notes.md): the built-in representative is the
--- ACTIVE window and it also merges single-window pins (labelled with the
--- desktop entry name, which plugins cannot read); this plugin places the
--- merged tile at the LEFTMOST window's sorted position, labels it with that
--- window's title plus " ×N", and leaves single-window pins alone.
+-- The tiles for the sorted windows. Several windows of a pinned app share one tile, at
+-- the place of the leftmost one; every other window has its own.
 local function displayTiles()
   local pins = {}
   for _, id in ipairs(pinnedIds) do
@@ -318,8 +247,6 @@ local function displayTiles()
   local tiles = {}
   for i, w in ipairs(windows) do
     local app = type(w.app_id) == "string" and normalizeAppId(w.app_id) or ""
-    -- Step 15: merge_multi_window = false keeps one tile per window even for
-    -- a pinned app with several windows.
     if mergeMultiWindow and app ~= "" and pins[app] and countByApp[app] >= 2 then
       if firstAt[app] == i then
         local titles = {}
@@ -370,7 +297,8 @@ end
 -- The menu is the plugin's "menu" panel (menu.luau). Scripts can only TOGGLE a
 -- panel, so "menuOpen" says which way the toggle goes: set on opening (here, and
 -- by the panel) and cleared by the panel when it closes, whatever closed it.
-local MENU_PANEL = "local/scrolling-taskbar:menu"
+local PLUGIN_ID = "0rz0rz0rz/scrolling-taskbar"
+local MENU_PANEL = PLUGIN_ID .. ":menu"
 local function menuIsOpen()
   return type(noctalia) == "table" and type(noctalia.state) == "table"
     and type(noctalia.state.get) == "function" and noctalia.state.get("menuOpen") == true
@@ -382,12 +310,9 @@ local function closeMenu()
   end
 end
 
--- Usability step 5: launch/action failures get a visible status label instead
--- of log-only. Callers pass tr(key, subst) (dynamic parts ride as tr()
--- substitutions, never concatenated into the label); the label follows the
--- existing status lifecycle - the next windows event puts status back to
--- "ready" and the strip returns. A failed launch causes no windows event, so
--- update() also takes the label down after FAILURE_TICKS.
+-- Shows a failure on the bar instead of only in the log. The next window list brings the
+-- strip back, and so does update() after FAILURE_TICKS, as a failed launch changes no
+-- window.
 local FAILURE_TICKS = 16 -- update() runs every 250 ms: 4 s
 local failureTicks = 0
 local statusBeforeFailure = "ready"
@@ -412,14 +337,11 @@ local function windowLabel(id)
   return id
 end
 
--- Click-launch for a pinned-not-running tile: gtk-launch resolves the
--- desktop-entry id (the community-plugins convention, e.g. home-drawer
--- core/apps.luau:142). runAsync's own return value only says that a thread was
--- started, so the exit code decides (gtk-launch exits 2 for an unknown app).
--- setsid -w puts the app in its own process group: the host kills the whole
--- group on a timeout, and a slow start must not take the app down with it.
--- The redirect keeps the app from holding the host's output pipes open. The id
--- rides as "$1", never as shell text.
+-- gtk-launch finds the app by its desktop entry id. Its exit code tells whether that
+-- worked: runAsync itself only says that a process was started.
+-- setsid -w: on a timeout the host kills the whole process group, and an app that is slow
+-- to start must not go with it. The redirect keeps the app from holding the host's output
+-- pipes open. The id is passed as "$1", never as shell text.
 local LAUNCH_SCRIPT = 'exec setsid -w gtk-launch "$1" >/dev/null 2>&1'
 local LAUNCH_TIMEOUT_MS = 30000
 local function launchPin(id)
@@ -446,13 +368,8 @@ local function launchPin(id)
   end
 end
 
--- Step 12: drag-to-reorder pins. The bar's drag-and-drop (plugin_api >= 38,
--- "bar-drag-and-drop"; declarative-ui.mdx "Drag and drop") gives every
--- pinned-not-running tile a ui.dragSource and thin ui.dropZone insertion
--- slots between them. The host owns the gesture (pointer capture, ghost,
--- target highlight); the plugin gets ONE callback after a completed drop:
--- onPinDrop(payload, value) - defined after render(), below. The reorder
--- math is pure and replica-tested.
+-- Dragging a pin. The host runs the gesture (ui.dragSource, ui.dropZone) and calls
+-- onPinDrop(payload, value) once it is dropped on a slot.
 local DRAG_TYPE = "pin"
 -- The slots take no visible room, so every tile gap stays item_spacing. The width
 -- must not be 0 though: the host opens a slot along its thin side (expandOnDrag)
@@ -462,14 +379,9 @@ local DROP_ZONE_W = 0.01
 -- The nearest slot within this distance wins, so a wide one leaves no dead spots:
 -- a pin dragged over the windows lands first. 128 is the host's maximum.
 local DROP_HIT_SLOP = 128
--- Step 7b: the capsule padding ring right of the last tile (dbg-56 crop:
--- 337..346) carries NO input area - the widget root area ends at the uiHost
--- width (plugin_widget.cpp sizes m_area to it) and the bar's capsule outset
--- only makes the ring hit-testable against the widget OUTER node, whose
--- ancestors accept no button (input_dispatcher walk-up) - so right-clicks
--- aimed at the dim end tile's edge died in silence. A transparent tail
--- filler widens the root so the widget area covers the ring; cost: the
--- capsule ink grows by the same px.
+-- The capsule is drawn a little wider than the widget, and that rim takes no clicks. An
+-- empty strip of this width after the last tile makes the widget reach under it, so a
+-- click on the edge of the last icon counts.
 local RING_FILL_PX = 9
 
 -- Parse a drop-slot value: "end" or "before|<anchor id>". Returns the place
@@ -488,12 +400,8 @@ local function parseDropValue(value)
   return string.sub(value, 1, bar - 1), string.sub(value, bar + 1)
 end
 
--- Pure reorder math: move draggedId immediately before anchor (or to the end
--- of the FULL pin list) and return the new list, or nil when nothing changes
--- or the drop is stale/invalid (dragged or anchor no longer in the list,
--- invalid value). The dragged pin lands immediately before the anchor in the
--- full list, so the dimmed tail - a subsequence of it - shows the dragged
--- pin right before the anchor. No-op drops never write the order file.
+-- Moves draggedId right before the anchor, or to the end. Returns the new list, or nil
+-- when nothing changes or one of the two is not in the list any more.
 local function applyPinReorder(list, draggedId, value)
   local place, anchor = parseDropValue(value)
   if place == nil then
@@ -556,15 +464,8 @@ local function applyPinReorder(list, draggedId, value)
   return out
 end
 
--- Step 19 retry: the pin ORDER lives in a file under noctalia.pluginDataDir()
--- (runtime-api.mdx "Persisting data across restarts": the sanctioned
--- cross-restart store; pluginDir() is a runtime copy that updates rewrite,
--- data/ survives). A config-set write instead trips the bar reload gate
--- (bar.cpp:1522-1538: cfg.widgets changed) that destroys+recreates EVERY
--- bar widget - the whole-bar flash on drop (user 2026-12-20: "it still
--- flickers"; the built-in commitDragReorder takes the identical config path,
--- taskbar_widget.cpp:391-411, so the rebuild is inherent). The file write
--- triggers no reload: a drop reorders the strip in place.
+-- The pin order is kept in a file in the plugin's data folder. In the config it would
+-- make Noctalia rebuild every widget of the bar, which flickers on each drop.
 
 local PIN_ORDER_FILE = "pin-order.json"
 
@@ -663,23 +564,24 @@ local function sameIdList(a, b)
   return true
 end
 
--- Step 19 retry: load the effective order (startup + every config change):
--- file order first, reconciled with the config membership set; first run (no
--- file) seeds from the config list. Ensures the file exists and matches the
--- effective order - the only writes here are to the data file, never config.
+-- Loads the pin order at the start and after a config change: the file's order, with
+-- pins added and removed as in the config. Writes the file when it is missing or differs.
 local function loadPinOrder()
   local configPins = readConfigPins()
   local path = pinOrderFilePath()
-  local fileOrder = nil
-  if path ~= nil then
-    fileOrder = readPinOrderFile(path)
+  local fileOrder = path ~= nil and readPinOrderFile(path) or nil
+  local startOrder = fileOrder
+  if path ~= nil and fileOrder == nil then
+    -- Up to 0.24 the plugin's id was local/scrolling-taskbar: take that order over.
+    local oldPath, renamed = string.gsub(path, "/0rz0rz0rz/scrolling%-taskbar/", "/local/scrolling-taskbar/")
+    startOrder = renamed == 1 and readPinOrderFile(oldPath) or nil
   end
-  pinnedIds = reconcilePinOrder(fileOrder or {}, configPins)
+  pinnedIds = reconcilePinOrder(startOrder or {}, configPins)
   if path ~= nil and (fileOrder == nil or not sameIdList(fileOrder, pinnedIds)) then
     if writePinOrderFile(path, pinnedIds) then
       if type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: pin order "
-          .. (fileOrder == nil and "seeded from config" or "reconciled")
+          .. (startOrder == nil and "seeded from config" or fileOrder == nil and "taken over" or "reconciled")
           .. " (" .. #pinnedIds .. " pins) -> " .. PIN_ORDER_FILE)
       end
     elseif type(noctalia.log) == "function" then
@@ -688,11 +590,8 @@ local function loadPinOrder()
   end
 end
 
--- Step 19 retry: persist the order after a drop - the data file only, NO
--- config-set (a config write rebuilds every bar widget: the drop flicker).
--- Returns false only when the write failed, so the caller rolls back the
--- optimistic reorder. No data dir (bare luau run): the in-memory order stays,
--- nothing failed from the user's side.
+-- Saves the order after a drop. False only when writing failed, so that the caller can
+-- undo the drop; without a data folder the order just lives until the next start.
 local function persistPinOrder(list)
   local path = pinOrderFilePath()
   if path == nil then
@@ -707,12 +606,9 @@ local function persistPinOrder(list)
   return true
 end
 
--- Step 7: window click actions through noctalia.umbriel.action (plugin_api 45+,
--- covered by 54). The typed request takes the window id carried by the windows
--- event (umbriel docs/user/ipc.md "Actions": {"action":"window-focus","window":
--- "<id>"}; docs/user/actions.md window-close). A false return means no Umbriel
--- socket was found and nothing was sent; the callback then reports acceptance
--- or rejection (at most 16 callbacks may be pending per runtime).
+-- Sends one window action to Umbriel. A false return means that there is no Umbriel
+-- socket; whether the action was accepted arrives in the callback. The host allows 16
+-- open callbacks, noReply sends without one.
 local function windowAction(actionName, id, noReply)
   if type(noctalia) ~= "table" or type(noctalia.umbriel) ~= "table"
       or type(noctalia.umbriel.action) ~= "function" then
@@ -743,16 +639,9 @@ local function windowAction(actionName, id, noReply)
   end
 end
 
--- Step 8: the built-in click semantics for a single window (taskbar.mdx:
--- clicking restores a minimized window, focuses an unfocused one, or
--- minimizes the focused one when the compositor allows it; the exact rule is
--- CompositorPlatform::activateOrMinimizeToplevelInfo, compositor_platform.cpp
--- :1122-1134: minimize only when !minimized && minimizable && focused, else
--- activate). Umbriel restores a named minimized window with window-focus
--- (umbriel docs/user/window-states.md "Minimize"), so the three states map
--- onto two actions. State is read at CLICK time from the live list: umbriel
--- replaces the whole snapshot on every change, so a closure holding a stale
--- window table would act on outdated flags.
+-- A click restores a minimized window, minimizes the focused one if it can be, and
+-- focuses any other, like the built-in taskbar. window-focus also restores. The state is
+-- looked up at the click: the table a tile was drawn from may be outdated.
 local function windowById(id)
   for _, w in ipairs(windows) do
     if w.id == id then
@@ -776,21 +665,32 @@ local function activateOrMinimize(id)
   end
 end
 
--- Step 7: hover tracking for middle-click. The declarative tree has no
--- per-tile middle-click prop, and the widget-level onMiddleClick() carries no
--- position, so the tiles report enter/leave instead: the handler name is a
--- literal (not a per-render closure), which keeps the host's hover wiring
--- stable across re-renders. The key rides the tile ("win:<id>", "pin:<id>").
+-- What is under the pointer. Middle-clicks, right-clicks and the wheel reach the widget
+-- without a position, so the tiles report the pointer by their key ("win:<id>",
+-- "pin:<id>", "more:hidden").
 --
--- A pin keeps its hover when it reports "false": switching its drag source on
--- covers the tile, which ends the tile's own hover while the pointer is still on
--- it. The next thing the pointer reaches clears it - a window tile or another pin
--- here, the space between tiles in onHover().
-local function setHoveredPin(id)
-  if hoveredPinId ~= id then
-    hoveredPinId = id
+-- A tile that can be dragged keeps its hover when it reports "false": switching its drag
+-- source on covers the tile, which ends the tile's own hover while the pointer is still
+-- there. The next thing the pointer reaches clears it, another tile here or the space
+-- between the tiles in onHover().
+local function setHovered(windowId, pinId, more)
+  if hoveredWindowId ~= windowId or hoveredPinId ~= pinId or hoveredMore ~= (more == true) then
+    hoveredWindowId, hoveredPinId, hoveredMore = windowId, pinId, more == true
     render()
   end
+end
+
+-- The drag type of a window tile, nil when it cannot be dragged. Dragging moves
+-- the window's column, so the window needs one, the tile has to stand for that one
+-- window, and the strip has to follow the layout. Slots accept the type of their own
+-- workspace only: a column moves within its workspace.
+local function windowDragType(t)
+  local ws = t.w.workspace
+  if not dragWindows or not autoSort or t.count > 1 or layoutSlot(t.w) == nil
+      or type(ws) ~= "string" or ws == "" then
+    return nil
+  end
+  return "win:" .. ws
 end
 
 function onTileHover(state, key)
@@ -798,78 +698,55 @@ function onTileHover(state, key)
     return
   end
   local kind, id = string.match(key, "^(%a+):(.+)$")
-  if kind == "win" then
-    if state == "true" then
-      hoveredWindowId = id
-      setHoveredPin(nil)
-    elseif hoveredWindowId == id then
-      hoveredWindowId = nil
+  if state == "true" then
+    if kind == "win" then
+      setHovered(id, nil)
+    elseif kind == "pin" then
+      setHovered(nil, id)
+    elseif kind == "more" then
+      setHovered(nil, nil, true)
     end
-  elseif kind == "pin" and state == "true" then
-    hoveredWindowId = nil
-    setHoveredPin(id)
+  elseif kind == "win" and hoveredWindowId == id then
+    for _, t in ipairs(displayTiles()) do
+      if t.w.id == id and windowDragType(t) ~= nil then
+        return -- its own drag source took over
+      end
+    end
+    setHovered(nil, nil)
+  elseif kind == "more" and hoveredMore then
+    setHovered(nil, nil)
   end
 end
 
 -- Host callback: the pointer is on the widget itself, so on no tile.
 function onHover(inside)
   if inside == true then
-    hoveredWindowId = nil
-    setHoveredPin(nil)
+    setHovered(nil, nil)
   end
 end
 
--- Step 10: icon tiles replace the text line. Each tile shows the app's icon
--- (noctalia.appIconPath) with the window title in the tooltip; a small dot
--- overlapping the icon bottom marks the window the tile represents as
--- active (built-in
--- semantics: show_active_indicator, default color the primary palette role,
--- taskbar_widget.h:65). The step-4b char cap is gone with the tile text -
--- icons are fixed-size; the strip-width budget is step 11's job.
--- Step 14: the icon edge is the icon_size setting (top of file), not a
--- constant - unified-taskbar precedent was 20 (view.luau:126-131).
--- Step 20: the dot scales with the icon (user: the fixed 5px dot read tiny
--- under big icons). Built-in proportion: the indicator is
--- max(4, round(baseGlyphSize * 0.32)) (taskbar_widget.cpp:1335) and the icon
--- is baseGlyphSize * iconScale, iconScale default 1.0 (taskbar_widget.h:68,
--- taskbar_widget.cpp:877) - so dot/icon ~= 0.32 with a 4px floor. The
--- built-in needs no cap (its glyph range is narrow); 12px keeps ours sane
--- across the 12-48 icon range. The dot stays <= iconSize at every size, so
--- the tile WIDTH (and the budget math) never moves with it - only the tile
--- height does (TAIL_TILE_H, which the drop slots span).
+-- The dot on the active window's icon scales with the icon, in the built-in taskbar's
+-- proportion. It never gets wider than the icon, so the width of a tile does not depend
+-- on it.
 local DOT_ICON_RATIO = 0.32 -- built-in dot-to-icon proportion, above
 local DOT_MIN_PX = 4        -- built-in floor: max(4.0F, ...) (cpp:1335)
 local DOT_MAX_PX = 12       -- sanity cap across the 12-48 icon range
--- Step 22: the stock tile centres the icon and paints the dot at
--- y = tileSize - d - 0.25 (taskbar_widget.cpp:1360), so the dot overlaps the
--- icon's bottom rows inside the tile. The plugin stacked the dot BELOW the
--- icon (gap 1): the column grew past the pill interior, which pushed the icon
--- ~2px high and clipped the dot's bottom rows on the pill border. The column
--- gap is now DOT_UNDERLAP_PX - dotSize, which parks the dot's bottom edge
--- DOT_UNDERLAP_PX px below the icon bottom (overlap = dotSize -
--- DOT_UNDERLAP_PX) and keeps the column exactly iconSize + DOT_UNDERLAP_PX
--- tall: the icon centre sits DOT_UNDERLAP_PX/2 off the interior centre and
--- the dot bottom is flush with the tile bottom - fully inside the pill.
+-- The dot overlaps the bottom of the icon and ends DOT_UNDERLAP_PX below it, through a
+-- negative gap in the column. Below the icon it would make the tile taller than the
+-- capsule.
 local DOT_UNDERLAP_PX = 1   -- how far the dot bottom sits under the icon bottom edge
-local dotSize = 6           -- step 20: from icon_size; refreshAppearance keeps it in sync
+local dotSize = 6           -- follows icon_size (refreshAppearance)
 local COUNT_FONT_SIZE = 10
-local TAIL_TILE_H = 21 -- step 12: pin tile height; the drop slots span it.
-                       -- Step 22: = iconSize + DOT_UNDERLAP_PX; refreshAppearance keeps it in sync.
+local TAIL_TILE_H = 21 -- height of a tile and of the drop slots: iconSize + DOT_UNDERLAP_PX
 local iconCache = {} -- app id -> resolved icon path (false = resolved to nothing)
 
--- Step 14: read the declared plugin settings (plugin.toml [[setting]]). The
--- host seeds every declared key with its manifest default and REBUILDS
--- widgets on a settings change (entries.mdx "Reacting to settings changes"),
--- so the top-level read sees new values; the values in this function cover
--- the no-host shape (plain `luau` run, no getConfig) and match the manifest
--- defaults except where the user asked otherwise (2026-12-20).
--- The clamps mirror the manifest min/max - settings.toml can be hand-edited.
+-- Reads the settings. The limits repeat the manifest's, as the config file can be edited
+-- by hand.
 local function refreshAppearance()
   local oldSize = iconSize
   local size, spacing = 20, 6
   local opacity, indicator, indicatorColor = 0.5, true, "primary"
-  -- Step 15: behavior settings; the defaults here are the current behavior.
-  local auto, cycle, merge, tips, midClose = true, true, true, true, true
+  local auto, cycle, merge, tips, midClose, drag = true, true, true, true, true, true
   if type(noctalia) == "table" and type(noctalia.getConfig) == "function" then
     local v = noctalia.getConfig("icon_size")
     if type(v) == "number" then size = v end
@@ -893,17 +770,16 @@ local function refreshAppearance()
     if type(v) == "boolean" then tips = v end
     v = noctalia.getConfig("middle_click_close")
     if type(v) == "boolean" then midClose = v end
+    v = noctalia.getConfig("drag_windows")
+    if type(v) == "boolean" then drag = v end
   end
   iconSize = math.max(12, math.min(48, math.floor(size)))
   itemSpacing = math.max(0, math.min(48, math.floor(spacing)))
   pinOpacity = math.max(0, math.min(1, opacity))
   showActiveIndicator = indicator
   activeIndicatorColor = indicatorColor
-  autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose =
-    auto, cycle, merge, tips, midClose
-  -- Step 20: the dot scales with the icon (built-in proportion, see the
-  -- DOT_* constants above). It stays <= iconSize, so the tile width never
-  -- moves with it; only TAIL_TILE_H (which the drop slots span) does.
+  autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose, dragWindows =
+    auto, cycle, merge, tips, midClose, drag
   dotSize = math.max(DOT_MIN_PX,
     math.min(DOT_MAX_PX, math.floor(iconSize * DOT_ICON_RATIO + 0.5)))
   TAIL_TILE_H = iconSize + DOT_UNDERLAP_PX
@@ -913,11 +789,8 @@ local function refreshAppearance()
   end
 end
 
--- The host resolver does the desktop-entry matching (runtime-api.mdx "Application
--- icons"), so the window's app id goes in as-is. Results are cached per app id:
--- resolution scans the filesystem on a cache miss (runtime-api.mdx:86). Path-shaped
--- ids are rejected anyway because appIconPath returns an absolute path as-is
--- (unified-taskbar view.luau:123-125 sanitizes the same way).
+-- The host finds the icon for an app id. That can scan the disk, so the result is kept.
+-- An id that looks like a path is refused: the host would return it as it is.
 local function iconPathFor(appId)
   local cached = iconCache[appId]
   if cached ~= nil then
@@ -938,12 +811,8 @@ local function iconPathFor(appId)
   return path
 end
 
--- Step 14: the dot color is the active_indicator_color setting. The
--- declarative tree resolves role tokens ("primary") live against the palette
--- and "#rrggbb[aa]" hex (ui_tree_reconciler.cpp parseColor), so the setting
--- string goes straight to fill. An empty setting falls back to the live
--- palette read (noctalia.getColor, plugin_api >= 31) and then to the role
--- token itself - the dot never carries a hardcoded color.
+-- The color of the dot: a palette role or "#rrggbb", which the host resolves when it
+-- draws. An empty setting means the palette's primary color.
 local function dotColorToken()
   if activeIndicatorColor ~= "" then
     return activeIndicatorColor
@@ -957,8 +826,7 @@ local function dotColorToken()
   return "primary"
 end
 
--- Icon node: the resolved icon, or the built-in's fallback glyph for an app
--- without a resolvable icon (taskbar_widget.cpp:1247-1250 "app-window").
+-- The app's icon, or the built-in taskbar's fallback for an app without one.
 local function iconNodeFor(appId)
   local path = iconPathFor(appId)
   if path ~= nil then
@@ -972,14 +840,10 @@ local function iconNodeFor(appId)
   return ui.glyph({ ["name"] = "app-window", ["size"] = iconSize })
 end
 
--- The active-indicator dot. An inactive tile gets opacity 0 instead of
--- visible=false: the flex layout skips invisible children (flex.cpp:508), so
--- a hidden dot would shrink the tile and the strip would jump on every focus
--- change; opacity 0 keeps the layout slot and paints nothing. Step 14:
--- show_active_indicator = false keeps every slot at opacity 0 the same way.
--- A minimized tile gets the stock taskbar's minus badge in the same slot (a
--- minimized window is never the active one), and a window asking for attention
--- lights the dot in the palette's error color.
+-- The dot of a tile. Without one it is drawn with opacity 0, not left out: the tile
+-- would shrink, and the strip would jump on every change of focus. A minimized window
+-- has a minus badge in its place, and a window asking for attention a dot in the error
+-- color.
 local function minimizedBadge()
   local w = math.min(iconSize, math.max(10, math.min(14, math.floor(iconSize * 0.6 + 0.5))))
   return ui.row({
@@ -1006,12 +870,47 @@ local function dotNode(active, colorToken)
   })
 end
 
--- One tile: a row wrapper carries the key and the step 6-8 handlers (the host
--- hover wiring stays as before), an icon column parks the active dot over the
--- icon's bottom rows (step 22), and a merged tile (step 9) adds its count
--- label beside them.
--- Step 21: the tile carries half the strip gap as padding on each side, so
--- adjacent tiles' icons sit item_spacing apart with no container gap.
+-- The shell of every tile. Each side has half the spacing as padding, so the icons are
+-- item_spacing apart without a gap in the strip.
+--
+-- A tile that can be dragged holds one ui.dragSource around everything. An enabled drag
+-- source covers its tile and reports no hover, and without hover a right-click could not
+-- tell which tile it is on. A disabled one lets the pointer through: the tile reports the
+-- hover, and that switches its drag source on.
+--
+-- While a tile is dragged the host hides the drag source by its opacity. It must not have
+-- an opacity of its own: every render would bring the icon back at the old place.
+local function tileNode(tile, vertical, children)
+  local pad = vertical and "paddingV" or "paddingH"
+  local container = vertical and ui.column or ui.row
+  local props = {
+    ["key"] = tile.key,
+    ["align"] = "center",
+    ["tooltip"] = tile.tooltip,
+    ["onHover"] = "onTileHover",
+    ["onClick"] = tile.onClick,
+  }
+  if tile.dragType == nil then
+    props["gap"] = 2
+    props[pad] = itemSpacing / 2
+    return ui.row(props, children)
+  end
+  return container(props, {
+    ui.dragSource({
+      ["key"] = "drag:" .. tile.key,
+      ["enabled"] = tile.hovered,
+      ["dragType"] = tile.dragType,
+      ["payload"] = tile.payload,
+      ["liftFromLayout"] = true,
+      ["grabCursor"] = false, -- a click acts too: keep the pointer cursor until it drags
+      ["align"] = "center",
+      [pad] = itemSpacing / 2,
+      ["tooltip"] = tile.tooltip,
+      ["onClick"] = tile.onClick,
+    }, children),
+  })
+end
+
 local function windowTileNode(t, dotColor, vertical)
   local w = t.w
   local active = tileIsActive(t)
@@ -1026,17 +925,10 @@ local function windowTileNode(t, dotColor, vertical)
   local full = displayName(w)
   local appId = type(w.app_id) == "string" and w.app_id or ""
   local appLabel = appId ~= "" and appId or "?"
-  -- Step 15: show_tooltips = false leaves the row's tooltip prop off, so the
-  -- host shows nothing on hover. Usability step 6: the strings are tr() keys,
-  -- the dynamic app/title/count/titles ride as substitutions.
   local tooltip = nil
   if showTooltips then
     tooltip = tr("tooltip.window", { app = appLabel, title = full })
     if t.count >= 2 then
-      -- Step 9 merged tile: the tooltip reports the count and every window
-      -- title; the count itself rides a small label beside the icon, kept
-      -- whole (step 9 rule). trp picks the .one/.other plural variant (host:
-      -- luau_host.cpp luau_trp; en.json carries both).
       tooltip = trp("tooltip.merged_windows", t.count,
         { app = appLabel, titles = table.concat(t.titles, " | ") })
     end
@@ -1044,9 +936,7 @@ local function windowTileNode(t, dotColor, vertical)
   local children = {
     ui.column({ ["gap"] = DOT_UNDERLAP_PX - dotSize, ["align"] = "center" }, {
       iconNodeFor(appId),
-      -- A merged tile shows the dot when ANY of its windows is focused.
-      -- Step 22: the negative column gap is the dot-over-icon overlap (see
-      -- DOT_UNDERLAP_PX).
+      -- The gap lets the dot overlap the icon (DOT_UNDERLAP_PX).
       marker,
     }),
   }
@@ -1056,94 +946,139 @@ local function windowTileNode(t, dotColor, vertical)
       ["fontSize"] = COUNT_FONT_SIZE,
     })
   end
-  return ui.row({
-    ["key"] = "win:" .. tostring(w.id),
-    ["tooltip"] = tooltip,
-    ["gap"] = 2,
-    ["align"] = "center",
-    -- Step 21: half the strip gap per side; the strip container carries no
-    -- gap, so adjacent tiles' icons sit item_spacing apart everywhere.
-    [vertical and "paddingV" or "paddingH"] = itemSpacing / 2,
-    -- Step 8: left-click toggles the window state (restore / focus /
-    -- minimize, built-in semantics) - on a merged tile the focused member's,
-    -- else the leftmost window's; hover feeds the middle-click and scroll targets
-    -- (onMiddleClick closes, onScroll cycles the app).
-    ["onClick"] = function()
+  return tileNode({
+    key = "win:" .. w.id,
+    tooltip = tooltip,
+    onClick = function()
       closeMenu()
       activateOrMinimize(tileWindowId(w.id))
     end,
-    ["onHover"] = "onTileHover",
-  }, children)
+    dragType = windowDragType(t),
+    payload = w.id,
+    hovered = hoveredWindowId == w.id,
+  }, vertical, children)
 end
 
--- Pinned-not-running tile: the icon column of a window tile, dimmed; click
--- launches, dragging the icon reorders.
---
--- The whole tile is one ui.dragSource. An enabled drag source covers its tile and
--- has no hover callback, and without hover a right-click could not tell which pin
--- it is on. A disabled one lets the pointer through to the tile, so the tile
--- reports the hover first and that switches its drag source on.
---
--- While a pin is dragged the host hides the drag source by its opacity. It must
--- not carry an opacity of its own: every render would bring the icon back at the
--- old place. The dimming sits on the icon column instead.
+-- The app's name and its actions ("New Window", ...), from <id>.desktop in the XDG data
+-- folders: plugins have no other way to get them. The first match wins. Names stay
+-- untranslated, like this plugin's own texts.
+local function parseDesktopEntry(raw)
+  local order, byId, section = {}, {}, nil
+  local entry = {}
+  for line in string.gmatch(raw, "[^\r\n]+") do
+    local head = string.match(line, "^%[(.+)%]%s*$")
+    if head ~= nil then
+      section = head
+    else
+      -- A localized key ("Name[de]") does not match: the bracket stops it.
+      local key, value = string.match(line, "^([%w%-]+)%s*=%s*(.-)%s*$")
+      if key ~= nil and section == "Desktop Entry" then
+        entry[key] = value
+      elseif key ~= nil and section ~= nil then
+        local id = string.match(section, "^Desktop Action (.+)$")
+        if id ~= nil then
+          byId[id] = byId[id] or {}
+          byId[id][key] = value
+        end
+      end
+    end
+  end
+  if entry.Hidden == "true" or entry.NoDisplay == "true" then
+    return { name = entry.Name, actions = {} }
+  end
+  for id in string.gmatch(entry.Actions or "", "[^;]+") do
+    local a = byId[id]
+    if a ~= nil and (a.Name or "") ~= "" and (a.Exec or "") ~= "" then
+      -- Exec is shell-quoted; only the field codes (%u, %F, ...) and the
+      -- file format's own backslash escape need resolving.
+      local exec = string.gsub(a.Exec, "\\\\", "\\")
+      exec = string.gsub(exec, "%%(.)", function(c)
+        return c == "%" and "%" or ""
+      end)
+      order[#order + 1] = { name = a.Name, exec = exec, terminal = entry.Terminal == "true" }
+    end
+  end
+  return { name = entry.Name, actions = order }
+end
+
+local function desktopEntry(appId)
+  if type(noctalia) ~= "table" or type(noctalia.getenv) ~= "function"
+      or type(noctalia.readFile) ~= "function"
+      or appId == "" or string.find(appId, "/", 1, true) then
+    return { actions = {} }
+  end
+  local home = noctalia.getenv("XDG_DATA_HOME")
+  if type(home) ~= "string" or home == "" then
+    home = (noctalia.getenv("HOME") or "") .. "/.local/share"
+  end
+  local dirs = noctalia.getenv("XDG_DATA_DIRS")
+  if type(dirs) ~= "string" or dirs == "" then
+    dirs = "/usr/local/share:/usr/share"
+  end
+  for dir in string.gmatch(home .. ":" .. dirs, "[^:]+") do
+    for _, id in ipairs({ appId, string.lower(appId), normalizeAppId(appId) }) do
+      local raw = noctalia.readFile(dir .. "/applications/" .. id .. ".desktop")
+      if type(raw) == "string" then
+        return parseDesktopEntry(raw)
+      end
+    end
+  end
+  return { actions = {} }
+end
+
+local pinNames = {} -- pinned id -> the app's name; read once
+
+local function pinName(id)
+  if pinNames[id] == nil then
+    local name = desktopEntry(id).name
+    pinNames[id] = name ~= nil and name ~= "" and name or id
+  end
+  return pinNames[id]
+end
+
+-- A pinned app that is not running: a dimmed icon that launches it.
 local function pinTileNode(id, dotColor, vertical)
-  -- Step 15: show_tooltips = false drops the hint like every other tooltip.
   local tooltip = nil
   if showTooltips then
-    tooltip = tr("tooltip.pin_not_running", { app = id })
+    tooltip = tr("tooltip.pin_not_running", { app = pinName(id) })
   end
   local launch = function()
     closeMenu()
     launchPin(id)
   end
-  local tile = vertical and ui.column or ui.row
-  return tile({
-    ["key"] = "pin:" .. id,
-    ["align"] = "center",
-    ["tooltip"] = tooltip,
-    ["onHover"] = "onTileHover",
-    ["onClick"] = launch,
-  }, {
-    ui.dragSource({
-      ["key"] = "pindrag:" .. id,
-      ["enabled"] = hoveredPinId == id,
-      ["dragType"] = DRAG_TYPE,
-      ["payload"] = id,
-      ["liftFromLayout"] = true,
-      ["grabCursor"] = false, -- a click launches: keep the pointer cursor until it drags
+  return tileNode({
+    key = "pin:" .. id,
+    tooltip = tooltip,
+    onClick = launch,
+    dragType = DRAG_TYPE,
+    payload = id,
+    hovered = hoveredPinId == id,
+  }, vertical, {
+    ui.column({
+      ["gap"] = DOT_UNDERLAP_PX - dotSize,
       ["align"] = "center",
-      [vertical and "paddingV" or "paddingH"] = itemSpacing / 2,
-      ["tooltip"] = tooltip,
-      ["onClick"] = launch,
+      ["opacity"] = pinOpacity,
     }, {
-      ui.column({
-        ["gap"] = DOT_UNDERLAP_PX - dotSize,
-        ["align"] = "center",
-        ["opacity"] = pinOpacity,
-      }, {
-        iconNodeFor(id),
-        dotNode(false, dotColor),
-      }),
+      iconNodeFor(id),
+      dotNode(false, dotColor),
     }),
   })
 end
 
--- Step 12/21: one insertion slot (see DROP_ZONE_W), tile-tall. value rides to
--- onPinDrop; the key stays index-unique even if the pin list ever holds a
--- duplicate id. Every drop starts a new generation of slots: a reused one would
--- still be closing its gap next to the pin that just filled it.
+-- A slot between two tiles that takes a dropped one; "value" says which slot it is. Every
+-- drop starts a new generation of slots: a reused one would still be closing its gap next
+-- to the tile that just filled it.
 local dropGeneration = 0
-local function dropZoneNode(index, value, vertical)
+local function dropZoneNode(index, value, vertical, dragType)
   local w, h = DROP_ZONE_W, TAIL_TILE_H
   if vertical then
     w, h = TAIL_TILE_H, DROP_ZONE_W
   end
   return ui.dropZone({
     ["key"] = "dz:" .. dropGeneration .. ":" .. tostring(index) .. ":" .. value,
-    ["accepts"] = { DRAG_TYPE },
+    ["accepts"] = { dragType or DRAG_TYPE },
     ["value"] = value,
-    ["onDrop"] = "onPinDrop",
+    ["onDrop"] = dragType and "onWindowDrop" or "onPinDrop",
     ["direction"] = vertical and "column" or "row",
     ["width"] = w,
     ["height"] = h,
@@ -1152,8 +1087,7 @@ local function dropZoneNode(index, value, vertical)
   })
 end
 
--- Step 7b: transparent tail filler - see RING_FILL_PX. Tile-tall like the
--- drop slots so its band covers the ring at glyph height.
+-- The empty strip after the last tile, see RING_FILL_PX.
 local function ringFillNode(vertical)
   local w, h = RING_FILL_PX, TAIL_TILE_H
   if vertical then
@@ -1166,10 +1100,7 @@ local function ringFillNode(vertical)
   })
 end
 
--- Step 26: one hairline marking the window->pin boundary, drawn only when BOTH
--- groups exist (layoutStrip inserts the sep item under the same condition, so
--- a kept sep always has its boundary on both sides). The fill is the active-dot
--- color at low opacity, so it reads as a mark, not a tile. The tiles on both sides
+-- A thin line between the windows and the pins, in the dot's color. The tiles next to it
 -- bring half a gap each, so half a gap more is enough room.
 local function separatorWidth()
   return math.max(1, itemSpacing / 2)
@@ -1194,41 +1125,22 @@ local function separatorNode(dotColor, vertical)
   })
 end
 
--- Step 14/21: the gap between strip tiles is the item_spacing setting (top of
--- file), not a constant; step 21 carries it as half-gap padding on each tile
--- (the strip container itself has no gap), so the invisibly thin drop slots keep
--- every adjacent gap exactly item_spacing.
 
--- Step 11 (reworked 2026-12-21, "Remove both knobs"): strip width budget,
--- fully automatic. The bar gives a plugin widget NO lane-width readout
--- (barWidget exposes only isVertical/outputName/render), so the budget is
--- DERIVED from the live bar config via getSetting - every path read here is
--- watched, so a bar-layout edit fires onConfigChanged -> render -> new
--- budget. The geometry mirrors bar.cpp layoutBarSections (:1141-1233):
--- contentMainSpan = bar area minus padding; with a center lane the start
--- slot gets (span - centerNatural)/2; with NO center lane the end lane is
--- prioritized and the start takes the rest (:1245-1250). No API gives widget
--- widths (verified in the 5.8.0 source), so each entry costs a generous
--- UPPER-BOUND estimate: over-estimating shrinks the budget (safe),
--- under-estimating clips (unsafe). Spacers read their real length; capsule
--- groups expand members + padding + border; enabled=false costs nothing.
--- The own widget is found by its type string (hardcoded - the host exposes
--- no self flag). Units stay LOGICAL px: outputs().width and config lengths
--- are logical (plugin_api 54 has no pixelWidth/scaleFactor). Fallback
--- without a host: 0.33 x axis length - bias narrow, dead space beats a
--- clipped pill.
-local OWN_WIDGET_TYPE = "local/scrolling-taskbar:taskbar"
+-- How wide the strip may get. The host does not tell a widget how much room it has, so
+-- this works it out from the bar's config the way Noctalia places the three sections: with
+-- a center section the start section ends where that begins, without one it gets what the
+-- end section leaves over. The widths of the other widgets are estimates. Too high only
+-- leaves some room unused, too low would let the strip run into them.
+-- getSetting watches every path it reads, so a change of the bar gives a new result.
+-- All sizes are logical pixels. Without a config it is a third of the bar.
+local OWN_WIDGET_TYPE = PLUGIN_ID .. ":taskbar"
 local LANE_SAFETY_PX = 32 -- slack so a bound over-estimate never clips the last tile
 local FALLBACK_LANE_RATIO = 0.33
 local DEFAULT_MARGIN_ENDS_PX = 100 -- BarConfig marginEnds default (config_types.h:208)
 local DEFAULT_PADDING_PX = 14 -- BarConfig padding default
 local DEFAULT_WIDGET_SPACING_PX = 6 -- BarConfig widgetSpacing default
 local UNKNOWN_WIDGET_PX = 200 -- upper bound for a type not listed (plugins, unknowns)
--- Main-axis widths per widget type (logical px), measured from the
--- 2026-12-21 grim shot (step 4b), NOT generous upper bounds: the old bounds
--- missed the real lane by ~10 tiles of dead space. Over-estimate still only
--- shrinks the budget (dead space beats a clipped pill); end-lane entries do
--- not feed the budget. Plugin types carry their namespaced type string.
+-- Typical widths of the built-in widgets, in logical pixels.
 local WIDGET_MAIN_WIDTH_PX = {
   clock = 44, date = 80, media = 240, tray = 320,
   notifications = 56, clipboard = 56, network = 56, bluetooth = 56,
@@ -1242,11 +1154,8 @@ local WIDGET_MAIN_WIDTH_PX = {
 }
 local DEFAULT_SPACER_PX = 20 -- a spacer without a length (spacer_widget.h)
 
--- Per-load read cache: the host records every getSetting path for the whole
--- load (script_runtime.cpp :969-978), so ONE read per path keeps onConfigChanged
--- firing on edits; re-reading every render only spammed the host log with
--- "matched no config key" warnings for absent built-in keys. onConfigChanged
--- clears the cache so the next render re-reads.
+-- Each config path is read once until the config changes: that is enough for the host to
+-- watch it, and reading a missing one logs a warning every time.
 local settingCache = {}
 local settingCacheNil = {}
 
@@ -1409,9 +1318,8 @@ local COUNT_LABEL_GAP_PX = 2 -- windowTileNode row gap before a count label
 local PX_PER_GLYPH = 6 -- count-label width estimate at COUNT_FONT_SIZE
 -- Overflow strategy: keep tiles full-size and HIDE the ones past the budget,
 -- from the tail back (dimmed pinned-not-running first) - except the active
--- window's tile: when the prefix would hide it, the window start slides
--- forward so it is drawn (keep-active-visible; tiles never reorder). No
--- continuous bar-overflow scrolling - still ruled out by design decision.
+-- window's tile: when it would be hidden, the row starts later so that it is
+-- drawn. The order never changes. A "+N" tile stands for the hidden ones.
 
 -- This instance's output: own name -> focused -> first with a numeric length
 -- on the bar axis.
@@ -1486,9 +1394,8 @@ local function stripBudgetPx()
   if type(noctalia) ~= "table" or type(noctalia.getSetting) ~= "function" then
     return math.max(0, math.floor(g.axisLen * FALLBACK_LANE_RATIO))
   end
-  -- padding insets the content - unless the bar touches the screen edge
-  -- (screenEdgeClick, bar.cpp:1139), which moves padding INSIDE the sections:
-  -- the span keeps it and our section eats it.
+  -- A bar that touches the screen edge moves its padding into the sections: the span
+  -- keeps it, and our section loses it.
   local screenEdgeClick = g.marginEnds <= 0 and g.padding > 0
   local span = screenEdgeClick and g.barArea or math.max(0, g.barArea - 2 * g.padding)
 
@@ -1549,7 +1456,6 @@ local function countLabelWidth(count)
 end
 
 local function windowTileWidth(t)
-  -- Step 21: the tile box = icon + its gap padding (itemSpacing total).
   local w = iconSize + itemSpacing
   if t.count >= 2 then
     w = w + COUNT_LABEL_GAP_PX + countLabelWidth(t.count)
@@ -1557,25 +1463,15 @@ local function windowTileWidth(t)
   return w
 end
 
--- Pure width-budget layout (no host globals, replica-testable): keep tiles
--- front-to-back while they fit; the first tile that does not fit and everything
--- after it is hidden, so the laid-out strip never runs past the budget (and so
--- never past the bar edge) - EXCEPT the active window's tile, which must stay
--- visible: when the plain prefix would hide it, the window start slides
--- forward until the active tile is drawn (drawn order is kept, tiles are never
--- reordered). Step 21: each tile's width ALREADY carries the itemSpacing
--- padding and the strip container adds no gap, so used = sum(widths) with no
--- inter-item extra. The dimmed tail tiles are part of the list, so they count
--- against the budget and are the first to hide. Step 12/21: every tail tile
--- brings its invisibly thin insertion slot as one atomic item, plus one trailing
--- end slot; a hidden tile hides its slot with it.
+-- Picks the tiles that fit the budget: from the front until one does not fit, and nothing
+-- after it. The active window's tile must be visible, so when it would be cut off, tiles
+-- are dropped from the start instead until it fits. Slots take no room.
 local function layoutStrip(budget, tiles, notRunning)
   local items = {}
   for _, t in ipairs(tiles) do
     items[#items + 1] = { kind = "win", ref = t, width = windowTileWidth(t) }
   end
-  -- Step 26: the separator only exists when BOTH groups are present, and it
-  -- the budget must count its width or the strip would run past the edge.
+  -- The line only exists between the two groups.
   if #tiles > 0 and #notRunning > 0 then
     items[#items + 1] = { kind = "sep", ref = nil, width = separatorWidth() }
   end
@@ -1589,9 +1485,8 @@ local function layoutStrip(budget, tiles, notRunning)
   if #notRunning > 0 then
     items[#items + 1] = { kind = "endzone", ref = nil, width = 0 }
   end
-  -- Pack items front-to-back, hiding the first `winSkip` window tiles (the
-  -- keep-active slide); every other item breaks at the first one past the
-  -- budget, exactly as before.
+  -- From the front, without the first winSkip windows, up to the first item that does not
+  -- fit.
   local function packFrom(winSkip)
     local kept, used, winsSeen = {}, 0, 0
     for _, it in ipairs(items) do
@@ -1652,7 +1547,7 @@ local function layoutStrip(budget, tiles, notRunning)
       end
     end
   end
-  -- Step 26: sep is not a tile - shown/hidden count tiles only, like endzone.
+  -- Count tiles only, not the line and the slots.
   local shown, totalTiles = 0, 0
   for _, it in ipairs(items) do
     if it.kind ~= "endzone" and it.kind ~= "sep" then
@@ -1665,6 +1560,81 @@ local function layoutStrip(budget, tiles, notRunning)
     end
   end
   return { kept = kept, used = used, shown = shown, hidden = totalTiles - shown, budget = budget }
+end
+
+-- layoutStrip, with room for a "+N" tile when something is hidden. Without room
+-- for it next to at least one tile, the tiles win.
+local function moreTileWidth(count)
+  return itemSpacing + countLabelWidth(count)
+end
+
+local function layoutWithMore(budget, tiles, notRunning)
+  local layout = layoutStrip(budget, tiles, notRunning)
+  if layout.hidden == 0 then
+    return layout
+  end
+  local room = moreTileWidth(#tiles + #notRunning)
+  if budget - room < iconSize + itemSpacing then
+    return layout
+  end
+  layout = layoutStrip(budget - room, tiles, notRunning)
+  layout.used = layout.used + room
+  layout.budget = budget
+  local drawn = {}
+  for _, it in ipairs(layout.kept) do
+    if it.ref ~= nil then
+      drawn[it.ref] = true
+    end
+  end
+  layout.more = {}
+  for _, t in ipairs(tiles) do
+    if not drawn[t] then
+      layout.more[#layout.more + 1] = { tile = t }
+    end
+  end
+  for _, id in ipairs(notRunning) do
+    if not drawn[id] then
+      layout.more[#layout.more + 1] = { pin = id }
+    end
+  end
+  return layout
+end
+
+local hiddenEntries = {} -- what the "+N" tile stands for, as last drawn
+
+local function moreTileNode(count, vertical)
+  return tileNode({
+    key = "more:hidden",
+    tooltip = showTooltips and trp("tooltip.hidden", count) or nil,
+    onClick = function() toggleMenu("click") end,
+  }, vertical, {
+    ui.label({ ["text"] = "+" .. count, ["fontSize"] = COUNT_FONT_SIZE }),
+  })
+end
+
+-- The drop slots of window tiles sit between columns: before the first tile of a
+-- column and after the last column of a workspace.
+local function sameColumn(a, b)
+  return a.workspace == b.workspace and a.output == b.output and a.column == b.column
+end
+
+local function windowSlots(kept, i)
+  local w = kept[i].ref.w
+  local dragType = windowDragType({ w = w, count = 1 })
+  if dragType == nil then
+    return nil, nil, nil
+  end
+  local function neighbour(k)
+    local it = kept[k]
+    if it == nil or it.kind ~= "win" or layoutSlot(it.ref.w) == nil then
+      return nil
+    end
+    return it.ref.w
+  end
+  local prev, nxt = neighbour(i - 1), neighbour(i + 1)
+  local first = prev == nil or not sameColumn(prev, w)
+  local last = nxt == nil or nxt.workspace ~= w.workspace or nxt.output ~= w.output
+  return dragType, first and "before|" .. w.id or nil, last and "after|" .. w.id or nil
 end
 
 render = function()
@@ -1683,8 +1653,7 @@ render = function()
   -- lifted out (its neighbours on the bar stay where they are, too).
   local minAlong, minAcross = nil, nil
   if debugText ~= nil then
-    -- Transient ping-hook line; consumed here, the next update() restores
-    -- the real strip (same semantics as the old setText overwrite).
+    -- The answer to a ping (onIpc); the next update() draws the strip again.
     children = { ui.label({ ["text"] = debugText }) }
     debugText = nil
     pingShown = true
@@ -1695,18 +1664,19 @@ render = function()
       children = { ui.label({ ["text"] = tr("status.no_open_windows") }) }
     else
       local dotColor = dotColorToken()
-      -- Step 11: width budget - lay the tiles out front-to-back and hide the
-      -- tail that does not fit, so the strip never runs past the bar edge.
-      -- Step 12: each kept tail tile carries its insertion slot before it,
-      -- and the strip ends with the "end" slot.
-      local layout = layoutStrip(stripBudgetPx(), tiles, notRunning)
+      local layout = layoutWithMore(stripBudgetPx(), tiles, notRunning)
       children = {}
-      for _, it in ipairs(layout.kept) do
+      for i, it in ipairs(layout.kept) do
         if it.kind == "win" then
+          local dragType, before, after = windowSlots(layout.kept, i)
+          if before ~= nil then
+            children[#children + 1] = dropZoneNode(#children + 1, before, vertical, dragType)
+          end
           children[#children + 1] = windowTileNode(it.ref, dotColor, vertical)
+          if after ~= nil then
+            children[#children + 1] = dropZoneNode(#children + 1, after, vertical, dragType)
+          end
         elseif it.kind == "sep" then
-          -- Step 26: layoutStrip only inserts sep when both groups exist, so a
-          -- kept sep always has its boundary on both sides - emit as kept.
           children[#children + 1] = separatorNode(dotColor, vertical)
         elseif it.kind == "pin" then
           children[#children + 1] = dropZoneNode(#children + 1, "before|" .. it.ref, vertical)
@@ -1715,12 +1685,12 @@ render = function()
           children[#children + 1] = dropZoneNode(#children + 1, "end", vertical)
         end
       end
-      -- Step 7b: the ring filler trails the strip so the capsule ring right
-      -- of the last tile hits the widget area (see RING_FILL_PX).
+      hiddenEntries = layout.more or {}
+      if #hiddenEntries > 0 then
+        children[#children + 1] = moreTileNode(#hiddenEntries, vertical)
+      end
       if #children > 0 then
         children[#children + 1] = ringFillNode(vertical)
-      end
-      if #notRunning > 0 then
         minAlong = RING_FILL_PX
         for _, it in ipairs(layout.kept) do
           -- Without the count labels: their width is only an estimate.
@@ -1731,8 +1701,6 @@ render = function()
       end
     end
   elseif status == "failed" then
-    -- Usability step 5: transient launch/action failure label set by
-    -- showFailure(); already translated there (dynamic subst at failure time).
     children = { ui.label({ ["text"] = statusMessage }) }
   elseif status == "error" then
     children = { ui.row({ ["tooltip"] = errorMessage },
@@ -1742,17 +1710,39 @@ render = function()
   else
     children = { ui.label({ ["text"] = tr("status.waiting") }) }
   end
-  -- Step 21: the strip carries NO gap; every tile holds half the item_spacing
-  -- as padding on each facing side, so adjacent icons sit item_spacing apart
-  -- uniformly (windows, pins alike) and the drop slots add nothing to the
-  -- distance. Step 26: the running->pin boundary is the exception, a sep item
-  -- carries the hairline there (separatorNode).
+  -- No gap here: the tiles bring the spacing.
   barWidget.render(container({
     ["gap"] = 0,
     ["align"] = "center",
     [vertical and "minHeight" or "minWidth"] = minAlong,
     [vertical and "minWidth" or "minHeight"] = minAcross,
   }, children))
+end
+
+-- A window tile was dropped: its column is on the way to its new place, one
+-- "column-move" per position. The strip shows the result at once and holds back the
+-- snapshots of the steps in between; "ticks" gives up on it (update()).
+local columnMove = nil
+local COLUMN_MOVE_TICKS = 4
+
+local function endColumnMove()
+  if columnMove ~= nil then
+    windows = columnMove.latest or windows
+    columnMove = nil
+    render()
+  end
+end
+
+local function sameOrder(a, b)
+  if #a ~= #b then
+    return false
+  end
+  for i, w in ipairs(a) do
+    if b[i].id ~= w.id then
+      return false
+    end
+  end
+  return true
 end
 
 local function onCompositorEvent(event, data)
@@ -1781,18 +1771,21 @@ local function onCompositorEvent(event, data)
         w.active = w.id == before
       end
     end
-    -- Step 15: auto_sort = false keeps the order the compositor reports
-    -- (Umbriel enumerates in focus-recency order), like the built-in strip.
+    if columnMove ~= nil then
+      fresh = sortForLayout(fresh)
+      if not sameOrder(fresh, windows) then
+        columnMove.latest = fresh -- a step on the way: the strip already shows the end
+        return
+      end
+      columnMove = nil
+    end
+    -- Without the sort, the compositor's order stays: the last focused window first.
     if autoSort then
       windows = sortForLayout(fresh)
     else
       windows = fresh
     end
-    -- Step 19: keep the last good snapshot in the process-lifetime state store
-    -- so a rebuilt runtime (bar reload from any cause - settings change,
-    -- plugin toggle; pin drops no longer rebuild since step 19 retry) can
-    -- seed its first frame; a reset/error must NOT overwrite it (the stale
-    -- list is better than none until a fresh snapshot lands).
+    -- Kept for the next start of this script, see seedWindowsFromState().
     if type(noctalia) == "table" and type(noctalia.state) == "table"
         and type(noctalia.state.set) == "function" then
       noctalia.state.set("lastWindows", windows)
@@ -1823,8 +1816,8 @@ local function onCompositorEvent(event, data)
       render()
     end
   elseif event == "reset" then
-    -- Connection dropped or queue overrun: a fresh snapshot follows the
-    -- automatic resubscribe; until then the old state is stale.
+    -- The connection was lost. A new list follows by itself; the old one is outdated.
+    columnMove = nil
     windows = {}
     status = "loading"
     render()
@@ -1838,15 +1831,9 @@ local function onCompositorEvent(event, data)
   end
 end
 
--- Step 19: seed the last snapshot from the process-lifetime state store. A
--- bar reload (settings change, plugin toggle - a pin drop no longer
--- rebuilds, step 19 retry) hands this entry a fresh runtime, and the
--- compositor snapshot only arrives ~10ms later (the initial snapshot follows
--- the socket handshake), so without a seed the bar commits one frame with an
--- empty strip. noctalia.state values survive a runtime rebuild (teardown
--- drops watchers, never values) but NOT a Noctalia restart (in-memory only,
--- runtime-api.mdx) - that is what the pin-order file is for; the window
--- list itself re-arrives with the next snapshot either way.
+-- A change of the settings or the bar starts this script again, and the first window
+-- list takes a moment. The last one is kept in noctalia.state, which survives that (but
+-- not a restart of Noctalia), so the bar never shows an empty strip in between.
 local function seedWindowsFromState()
   if type(noctalia) ~= "table" or type(noctalia.state) ~= "table"
       or type(noctalia.state.get) ~= "function" then
@@ -1893,6 +1880,10 @@ if type(noctalia) == "table" and type(noctalia.state) == "table"
   noctalia.state.watch("menuPick", function(pick)
     if type(pick) == "table" and pick.owner == ownerToken and type(pick.ids) == "table" then
       for i, id in ipairs(pick.ids) do
+        if pick.action == "launch" then
+          launchPin(id)
+          continue
+        end
         -- The host refuses an action while 16 replies are pending, so "Close
         -- All" on a crowd of windows asks only the first ones for a reply.
         windowAction(pick.action, id, i > 8)
@@ -1942,6 +1933,12 @@ function update()
       due = true
     end
   end
+  if columnMove ~= nil then
+    columnMove.ticks = columnMove.ticks - 1
+    if columnMove.ticks <= 0 then
+      endColumnMove()
+    end
+  end
   local polled = polledState()
   if due or polled ~= lastPolledState then
     lastPolledState = polled
@@ -1950,12 +1947,7 @@ function update()
 end
 
 function onMiddleClick()
-  -- Step 7: closes the window tile under the pointer. The manifest's
-  -- [widget.actions] middle = "none" frees the button from the built-in
-  -- "open settings" binding so this fires; with no window tile hovered
-  -- (gaps, dimmed pins) there is nothing to close.
-  -- Usability step 3: middle_click_close = false disables the close -
-  -- a silent no-op, like the other disabled behaviors.
+  -- plugin.toml frees the button from the host's own middle-click action.
   if not middleClickClose then
     return
   end
@@ -1972,87 +1964,13 @@ function onRightClick()
   toggleMenu("onRightClick")
 end
 
--- The app's desktop actions ("New Window", ...) for the menu. Plugins get no
--- desktop-entry API, so this reads <id>.desktop from the XDG data dirs, first
--- match wins. Names stay untranslated, like this plugin's own labels.
-local function parseDesktopActions(raw)
-  local order, byId, section = {}, {}, nil
-  local entry = {}
-  for line in string.gmatch(raw, "[^\r\n]+") do
-    local head = string.match(line, "^%[(.+)%]%s*$")
-    if head ~= nil then
-      section = head
-    else
-      -- A localized key ("Name[de]") does not match: the bracket stops it.
-      local key, value = string.match(line, "^([%w%-]+)%s*=%s*(.-)%s*$")
-      if key ~= nil and section == "Desktop Entry" then
-        entry[key] = value
-      elseif key ~= nil and section ~= nil then
-        local id = string.match(section, "^Desktop Action (.+)$")
-        if id ~= nil then
-          byId[id] = byId[id] or {}
-          byId[id][key] = value
-        end
-      end
-    end
-  end
-  if entry.Hidden == "true" or entry.NoDisplay == "true" then
-    return {}
-  end
-  for id in string.gmatch(entry.Actions or "", "[^;]+") do
-    local a = byId[id]
-    if a ~= nil and (a.Name or "") ~= "" and (a.Exec or "") ~= "" then
-      -- Exec is shell-quoted; only the field codes (%u, %F, ...) and the
-      -- file format's own backslash escape need resolving.
-      local exec = string.gsub(a.Exec, "\\\\", "\\")
-      exec = string.gsub(exec, "%%(.)", function(c)
-        return c == "%" and "%" or ""
-      end)
-      order[#order + 1] = { name = a.Name, exec = exec, terminal = entry.Terminal == "true" }
-    end
-  end
-  return order
-end
-
-local function desktopActions(appId)
-  if type(noctalia) ~= "table" or type(noctalia.getenv) ~= "function"
-      or type(noctalia.readFile) ~= "function"
-      or appId == "" or string.find(appId, "/", 1, true) then
-    return {}
-  end
-  local home = noctalia.getenv("XDG_DATA_HOME")
-  if type(home) ~= "string" or home == "" then
-    home = (noctalia.getenv("HOME") or "") .. "/.local/share"
-  end
-  local dirs = noctalia.getenv("XDG_DATA_DIRS")
-  if type(dirs) ~= "string" or dirs == "" then
-    dirs = "/usr/local/share:/usr/share"
-  end
-  for dir in string.gmatch(home .. ":" .. dirs, "[^:]+") do
-    for _, id in ipairs({ appId, string.lower(appId), normalizeAppId(appId) }) do
-      local raw = noctalia.readFile(dir .. "/applications/" .. id .. ".desktop")
-      if type(raw) == "string" then
-        return parseDesktopActions(raw)
-      end
-    end
-  end
-  return {}
-end
-
--- Step 24: the window the menu acts on, as a plain table for the state
--- channel (JSON-encodable values only). The target is the window tile under
--- the pointer when the menu opened; a right-click on a gap (or a stale
--- hover) yields nil and opens nothing, like the stock taskbar. appWindowIds carries the target's app peers so
--- the menu's Close All needs no second query; an id can go stale between
--- show and pick (Umbriel rejects it, the callback logs). Follow-up step 6:
--- a pinned-not-open end tile under the pointer publishes { pin = <id> } -
--- no window rows exist there.
+-- What the menu is about, as plain data: noctalia.state carries no functions. A window
+-- comes with all windows of its app, for Close All. nil when nothing is under the
+-- pointer.
 local function menuTargetSnapshot(windowId, pinId)
   if windowId == nil and pinId ~= nil then
-    -- End tiles exist only for members of pinnedIds (pinsNotRunning), so the
-    -- entry reads Unpin; togglePin still checks the live config list.
     return { pin = pinId, appId = pinId, title = pinId, pinned = true,
-      actions = desktopActions(pinId) }
+      actions = desktopEntry(pinId).actions }
   end
   local w = windowId ~= nil and windowById(tileWindowId(windowId)) or nil
   if w == nil then
@@ -2091,8 +2009,24 @@ local function menuTargetSnapshot(windowId, pinId)
     -- A merged tile offers a minimise/restore row per window, like the stock
     -- menu; a single-window tile only its own.
     windows = (pinned and mergeMultiWindow and #peers > 1) and peers or nil,
-    actions = desktopActions(appId),
+    actions = desktopEntry(appId).actions,
   }
+end
+
+-- The menu of the "+N" tile: one row per hidden tile.
+local function hiddenListTarget()
+  local list = {}
+  for _, entry in ipairs(hiddenEntries) do
+    local w = entry.tile and entry.tile.w
+    local appId = entry.pin or (type(w.app_id) == "string" and w.app_id) or ""
+    list[#list + 1] = {
+      id = w and tileWindowId(w.id) or nil,
+      pin = entry.pin,
+      title = w and displayName(w) or pinName(entry.pin),
+      icon = iconPathFor(appId),
+    }
+  end
+  return #list > 0 and { hidden = list } or nil
 end
 
 local openMenuKey = nil -- the tile the menu was opened on
@@ -2106,21 +2040,26 @@ function toggleMenu(source)
       or type(noctalia.state) ~= "table" then
     return
   end
-  local windowId, pinId = hoveredWindowId, hoveredPinId
+  local windowId, pinId, more = hoveredWindowId, hoveredPinId, hoveredMore
   if windowId ~= nil then
     pinId = nil
-  elseif pinId == nil and source == "ping" then
+  elseif pinId == nil and not more and source == "ping" then
     windowId = windows[1] and windows[1].id
     pinId = windowId == nil and pinsNotRunning()[1] or nil
   end
-  local key = windowId or (pinId and "pin:" .. pinId) or nil
+  local key = windowId or (pinId and "pin:" .. pinId) or (more and "more") or nil
   local wasOpen = menuIsOpen()
   closeMenu()
   if wasOpen and (key == nil or key == openMenuKey) then
     noctalia.log("scrolling-taskbar: menu close via " .. tostring(source))
     return
   end
-  local target = menuTargetSnapshot(windowId, pinId)
+  local target
+  if more then
+    target = hiddenListTarget()
+  else
+    target = menuTargetSnapshot(windowId, pinId)
+  end
   if target == nil then
     return
   end
@@ -2133,16 +2072,9 @@ function toggleMenu(source)
   noctalia.log("scrolling-taskbar: menu open via " .. tostring(source) .. " on " .. key)
 end
 
--- Step 8: a wheel scroll over a window tile cycles that tile's app windows
--- in display order, wrapping around, and focuses (or restores) the target -
--- never minimizes, like the built-in cycleAdjacent. The built-in taskbar's
--- own scroll steps tasks around the ACTIVE task instead (widget_gesture_defaults
--- .cpp kTaskbar "taskbar-cycle"); the per-entry decision is recorded in
--- PLAN-notes.md. One gesture moves once: startsGesture gates the burst
--- (entries.mdx "Reacting to scroll" list-stepping example); a single-window
--- app focuses/restores its own window.
+-- The wheel over a window tile goes through the windows of its app, in the order they are
+-- drawn, and focuses or restores the next one. One scroll gesture moves once.
 function onScroll(axis, steps, startsGesture)
-  -- Step 15: scroll_cycle = false disables the cycling entirely.
   if not scrollCycle then
     return
   end
@@ -2161,12 +2093,7 @@ function onScroll(axis, steps, startsGesture)
   if appId == "" then
     peers = { hoveredWindowId }
   else
-    -- Usability pass step 2: peers ride the DRAWN strip order - the order
-    -- displayTiles() produces (layoutStrip only slides the window start, so
-    -- the relative order stands) - not the raw windows list. A merged tile
-    -- stands for its whole app, so it contributes every member window in
-    -- the list order (the order the tile's own titles ride), keeping the
-    -- step-8 peer set.
+    -- In the order of the tiles; a merged one stands for all windows of its app.
     local app = normalizeAppId(appId)
     for _, tile in ipairs(displayTiles()) do
       local tw = tile.w
@@ -2206,27 +2133,15 @@ function onScroll(axis, steps, startsGesture)
 end
 
 function onConfigChanged()
-  -- A watched getSetting path changed (the pin membership set lives here);
-  -- re-read, reconcile with the order file (step 19 retry: an external
-  -- add/remove flows in, the file keeps the order) and re-render in place -
-  -- the entry keeps its window state. Step 14 also re-reads the plugin
-  -- settings here: the host rebuilds widgets on a settings change anyway
-  -- (entries.mdx "Reacting to settings changes"), but the in-place path
-  -- keeps one render path for every config event.
+  -- A watched config path changed: pins, bar or settings.
   settingCache = {} -- the changed path may feed stripBudgetPx: re-read next render
   refreshAppearance()
   loadPinOrder()
   render()
 end
 
--- Step 12: the host calls this after a completed pin drop, with the
--- dragSource payload (the dragged pin id) and the dropZone value (the
--- insertion slot "before|<id>" or "end"). Optimistic local reorder +
--- render, then persist. Step 19 retry: the persist is a FILE write under
--- pluginDataDir - never a config-set (a config write rebuilds every bar
--- widget: the drop flicker) - so the strip reorders in place, and any later
--- runtime reads the file back (loadPinOrder). A failed file write rolls the
--- optimistic reorder back.
+-- Host callback: a pin was dropped on the slot "before|<id>" or "end". Shows the new order
+-- right away, then saves it, and goes back when that fails.
 function onPinDrop(payload, value)
   if type(payload) ~= "string" or payload == "" then
     return
@@ -2252,13 +2167,109 @@ function onPinDrop(payload, value)
   end
 end
 
+-- Sends requests one after the other, each once the one before was accepted:
+-- "column-move" acts on the focused column, so the order matters.
+local function runActions(requests, onDone)
+  local function send(i)
+    local request = requests[i]
+    if request == nil then
+      onDone(true)
+      return
+    end
+    local sent = noctalia.umbriel.action(request, function(ok, err)
+      if ok then
+        send(i + 1)
+      else
+        onDone(false, request.action, tostring(err))
+      end
+    end)
+    if not sent then
+      onDone(false, request.action, "no umbriel socket")
+    end
+  end
+  send(1)
+end
+
+-- Host callback: a window tile was dropped on "before|<window>" or
+-- "after|<window>". The column it is in moves there.
+function onWindowDrop(payload, value)
+  dropGeneration = dropGeneration + 1
+  local place, anchorId = parseDropValue(value)
+  local w, anchor = windowById(payload), windowById(anchorId)
+  if w == nil or anchor == nil or w.workspace ~= anchor.workspace or w.output ~= anchor.output
+      or layoutSlot(w) == nil or layoutSlot(anchor) == nil or columnMove ~= nil then
+    render()
+    return
+  end
+  local columns, seen = {}, {}
+  for _, v in ipairs(windows) do
+    if v.workspace == w.workspace and v.output == w.output and layoutSlot(v) ~= nil
+        and not seen[v.column] then
+      seen[v.column] = true
+      columns[#columns + 1] = v.column
+    end
+  end
+  table.sort(columns)
+  local from, to = table.find(columns, w.column), table.find(columns, anchor.column)
+  if place == "after" then
+    to = to + 1
+  end
+  if to > from then
+    to = to - 1 -- its own column leaves the row first
+  end
+  if to == from then
+    render()
+    return
+  end
+
+  -- Show the result right away.
+  table.remove(columns, from)
+  table.insert(columns, to, w.column)
+  local position = {}
+  for i, column in ipairs(columns) do
+    position[column] = i - 1
+  end
+  local moved = {}
+  for i, v in ipairs(windows) do
+    local copy = table.clone(v)
+    copy.active = v.id == w.id
+    if v.workspace == w.workspace and v.output == w.output and layoutSlot(v) ~= nil then
+      copy.column = position[v.column]
+    end
+    moved[i] = copy
+  end
+  columnMove = { ticks = COLUMN_MOVE_TICKS, latest = windows }
+  windows = sortForLayout(moved)
+  render()
+
+  local requests = {}
+  if w.active ~= true then
+    requests[1] = { action = "window-focus", window = w.id }
+  end
+  for _ = 1, math.abs(to - from) do
+    requests[#requests + 1] = { action = to < from and "column-move-left" or "column-move-right" }
+  end
+  runActions(requests, function(ok, action, err)
+    if ok then
+      if columnMove ~= nil then
+        columnMove.ticks = COLUMN_MOVE_TICKS -- the last snapshot may still be on its way
+      end
+      return
+    end
+    if type(noctalia.log) == "function" then
+      noctalia.log("scrolling-taskbar: " .. action .. " for " .. w.id .. " failed: " .. err)
+    end
+    endColumnMove()
+    showFailure(tr("status.action_rejected", { action = action, app = displayName(w) }))
+  end)
+end
+
 function onIpc(event, payload)
-  -- Test hook: noctalia msg plugin local/scrolling-taskbar:taskbar all ping [text]
+  -- Test hook: noctalia msg plugin 0rz0rz0rz/scrolling-taskbar:taskbar all ping [text]
   if event == "ping" then
     local extra = ""
     if payload == "color" then
-      -- Step 10 live-check readout: the palette color the active dot uses.
-      -- Logged (journal-readable) because the debugText render lives <=1 tick.
+      -- "color": the color of the dot.
       local hex = nil
       if type(noctalia) == "table" and type(noctalia.getColor) == "function" then
         hex = noctalia.getColor("primary")
@@ -2268,9 +2279,8 @@ function onIpc(event, payload)
         noctalia.log("scrolling-taskbar: palette primary=" .. tostring(hex))
       end
     elseif payload == "budget" then
-      -- Step 11 live-check readout: the derived budget and how many tiles fit
-      -- (logged, journal-readable; the debug line lives <=1 tick). Focus-free.
-      local layout = layoutStrip(stripBudgetPx(), displayTiles(), pinsNotRunning())
+      -- "budget": the width of the strip and how many tiles fit.
+      local layout = layoutWithMore(stripBudgetPx(), displayTiles(), pinsNotRunning())
       if type(noctalia) == "table" and type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: budget=" .. tostring(layout.budget)
           .. " shown=" .. tostring(layout.shown) .. " hidden=" .. tostring(layout.hidden)
@@ -2278,8 +2288,7 @@ function onIpc(event, payload)
       end
       extra = " budget=" .. tostring(layout.budget) .. " shown=" .. tostring(layout.shown)
     elseif payload == "pins" then
-      -- Step 19 retry live-check readout: the effective pin order (logged,
-      -- journal-readable), e.g. right after a plugin reload. Read-only.
+      -- "pins": the order of the pins.
       local joined = table.concat(pinnedIds, ",")
       if type(noctalia) == "table" and type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: pins=" .. joined)
@@ -2291,21 +2300,21 @@ function onIpc(event, payload)
       toggleMenu("ping")
       extra = " menu=toggle"
     elseif payload == "hover" then
-      -- Step 24a test hook: the script-side hover target (hoveredWindowId,
-      -- fed by the tiles' onHover enter/leave - the same dispatcher enter
-      -- event the tooltip rides). Logged journal-readable so a pointer
-      -- probe can be read as text instead of pixels. Read-only.
+      -- "hover": the tile under the pointer.
       local w = hoveredWindowId ~= nil and windowById(hoveredWindowId) or nil
       if type(noctalia) == "table" and type(noctalia.log) == "function" then
         noctalia.log("scrolling-taskbar: hover="
           .. (w and (tostring(w.id) .. " " .. tostring(w.app_id) .. " " .. tostring(displayName(w)))
-            or hoveredPinId and "pin " .. hoveredPinId or "-"))
+            or hoveredPinId and "pin " .. hoveredPinId or hoveredMore and "more" or "-"))
       end
       extra = " hover=" .. tostring(hoveredWindowId or "-")
     else
-      -- Step 19 retry live-check: "drop <pin id> <slot>" replays a completed
-      -- drag-drop through the real onPinDrop handler (file write, no
-      -- config-set, no bar reload) without a pointer gesture.
+      -- "movewindow <id> <slot>" and "drop <pin> <slot>": a drag without the pointer.
+      local win, winSlot = string.match(payload or "", "^movewindow (%S+) (%S+)$")
+      if win ~= nil then
+        onWindowDrop(win, winSlot)
+        return
+      end
       local dragged, slot = string.match(payload or "", "^drop (%S+) (%S+)$")
       if dragged ~= nil then
         if type(noctalia) == "table" and type(noctalia.log) == "function" then
@@ -2320,8 +2329,7 @@ function onIpc(event, payload)
 end
 
 function onExit()
-  -- The host releases subscriptions on runtime teardown too; closing early
-  -- keeps a reloaded entry from racing the old connection.
+  -- The host closes it too, but later: a restarted script would overlap with it.
   if subscriptionId ~= nil and type(noctalia) == "table"
       and type(noctalia.compositor) == "table"
       and type(noctalia.compositor.unsubscribe) == "function" then

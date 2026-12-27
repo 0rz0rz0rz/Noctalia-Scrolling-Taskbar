@@ -1,41 +1,79 @@
 {
-  "settings.icon_size.label": "Icon size",
-  "settings.icon_size.description": "Icon edge in pixels. Tiles and the width-budget math scale with it.",
-  "settings.item_spacing.label": "Tile spacing",
-  "settings.item_spacing.description": "Gap between tiles in the strip, in pixels.",
-  "settings.pinned_opacity.label": "Pinned tile dimming",
-  "settings.pinned_opacity.description": "Opacity of pinned apps that are not running (0 = invisible, 1 = full).",
-  "settings.show_active_indicator.label": "Active window dot",
-  "settings.show_active_indicator.description": "Show the colored dot overlapping the focused window's icon bottom.",
-  "settings.active_indicator_color.label": "Active dot color",
-  "settings.active_indicator_color.description": "Palette role (e.g. primary) or #RRGGBB color of the dot overlapping the focused window's icon bottom.",
-  "settings.auto_sort.label": "Position sort",
-  "settings.auto_sort.description": "Order entries by window position in the scrolling layout. Off: the order the compositor reports.",
-  "settings.scroll_cycle.label": "Scroll window cycling",
-  "settings.scroll_cycle.description": "Scrolling over a window tile cycles that app's windows.",
-  "settings.merge_multi_window.label": "Merge pinned windows",
-  "settings.merge_multi_window.description": "Show one tile with a count for a pinned app that has several windows open. Off: one tile per window.",
-  "settings.show_tooltips.label": "Tooltips",
-  "settings.show_tooltips.description": "Show window titles and launch/drag hints as tooltips on hover.",
-  "settings.middle_click_close.label": "Middle-click close",
-  "settings.middle_click_close.description": "Middle-clicking a window tile closes that window. Off: middle-click does nothing.",
-  "menu.pin": "Pin",
-  "menu.unpin": "Unpin",
-  "menu.minimise": "Minimise",
-  "menu.restore": "Restore",
-  "menu.minimise_window": "Minimise: {title}",
-  "menu.restore_window": "Restore: {title}",
-  "menu.close": "Close",
-  "menu.close_all": "Close All",
-  "status.no_open_windows": "scrolling-taskbar: no open windows",
-  "status.compositor_error": "scrolling-taskbar: compositor error",
-  "status.no_compositor_stream": "scrolling-taskbar: no compositor event stream",
-  "status.waiting": "scrolling-taskbar: waiting for windows...",
-  "status.launch_failed": "scrolling-taskbar: could not launch {app}",
-  "status.action_rejected": "scrolling-taskbar: {action} on {app} was rejected",
-  "status.action_not_sent": "scrolling-taskbar: {action} on {app} not sent (no umbriel socket)",
-  "tooltip.window": "{app}: {title}",
-  "tooltip.merged_windows.one": "{app}: {count} window: {titles}",
-  "tooltip.merged_windows.other": "{app}: {count} windows: {titles}",
-  "tooltip.pin_not_running": "not running - click to launch, drag to reorder: {app}"
+  "settings": {
+    "icon_size": {
+      "label": "Icon size",
+      "description": "Size of the icons in pixels."
+    },
+    "item_spacing": {
+      "label": "Tile spacing",
+      "description": "Gap between tiles in the strip, in pixels."
+    },
+    "pinned_opacity": {
+      "label": "Pinned tile dimming",
+      "description": "Opacity of pinned apps that are not running (0 = invisible, 1 = full)."
+    },
+    "show_active_indicator": {
+      "label": "Active window dot",
+      "description": "Show a colored dot under the icon of the focused window."
+    },
+    "active_indicator_color": {
+      "label": "Active dot color",
+      "description": "Theme color (such as primary) or #RRGGBB color of that dot."
+    },
+    "auto_sort": {
+      "label": "Position sort",
+      "description": "Order entries by window position in the scrolling layout. Off: the order the compositor reports."
+    },
+    "drag_windows": {
+      "label": "Drag windows",
+      "description": "Dragging a window's icon moves its column in the scrolling layout. Needs \"Position sort\"."
+    },
+    "scroll_cycle": {
+      "label": "Scroll window cycling",
+      "description": "Scrolling over a window tile cycles that app's windows."
+    },
+    "merge_multi_window": {
+      "label": "Merge pinned windows",
+      "description": "Show one tile with a count for a pinned app that has several windows open. Off: one tile per window."
+    },
+    "show_tooltips": {
+      "label": "Tooltips",
+      "description": "Show window titles and launch/drag hints as tooltips on hover."
+    },
+    "middle_click_close": {
+      "label": "Middle-click close",
+      "description": "Middle-clicking a window tile closes that window. Off: middle-click does nothing."
+    }
+  },
+  "menu": {
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "minimise": "Minimise",
+    "restore": "Restore",
+    "minimise_window": "Minimise: {title}",
+    "restore_window": "Restore: {title}",
+    "close": "Close",
+    "close_all": "Close All"
+  },
+  "status": {
+    "no_open_windows": "scrolling-taskbar: no open windows",
+    "compositor_error": "scrolling-taskbar: compositor error",
+    "no_compositor_stream": "scrolling-taskbar: no compositor event stream",
+    "waiting": "scrolling-taskbar: waiting for windows...",
+    "launch_failed": "scrolling-taskbar: could not launch {app}",
+    "action_rejected": "scrolling-taskbar: {action} on {app} was rejected",
+    "action_not_sent": "scrolling-taskbar: {action} on {app} not sent (no umbriel socket)"
+  },
+  "tooltip": {
+    "window": "{app}: {title}",
+    "merged_windows": {
+      "one": "{app}: {count} window: {titles}",
+      "other": "{app}: {count} windows: {titles}"
+    },
+    "pin_not_running": "not running - click to launch, drag to reorder: {app}",
+    "hidden": {
+      "one": "{count} more, click to list it",
+      "other": "{count} more, click to list them"
+    }
+  }
 }

@@ -10,6 +10,8 @@ AGENTS.md
 *.bak-*
 # Junk / local-only secrets.
 __pycache__/
+/tests/build/
+.ruff_cache/
 .vscode/
 .DS_Store
 Thumbs.db
