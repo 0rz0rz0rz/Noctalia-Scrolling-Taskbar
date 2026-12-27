@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dragging a window tile moves the window's column (mock host: harness.py).
   M1  which tiles can be dragged: one window, in a column, strip sorted by position.
-  M2  slots sit between columns, never inside one, and stay on their workspace.
+  M2  slots sit between columns, never inside one, on both sides of a workspace line.
   M3  a drop focuses the window, then moves its column step by step, in order.
   M4  the strip shows the result at once and skips the snapshots in between.
   M5  a rejected step says so and shows the compositor's order again.
@@ -66,14 +66,12 @@ onConfigChanged()
 -- M2
 evcb("windows", { W("a", "x", 0), W("b", "y", 1), W("c", "z", 1, { row = 1 }), W("d", "w", 2) })
 check("M2: no slot inside a stacked column",
-  windowSlotList() == "win:ws-1 before|a, win:ws-1 before|b, win:ws-1 before|d, win:ws-1 after|d", windowSlotList())
+  windowSlotList() == "window before|a, window before|b, window before|d, window after|d", windowSlotList())
 evcb("workspaces", { { id = "ws-1", index = 1 }, { id = "ws-2", index = 2 } })
 evcb("windows", { W("a", "x", 0), W("b", "y", 0, { workspace = "ws-2" }) })
 check("M2: each workspace has its own slots", windowSlotList()
-  == "win:ws-1 before|a, win:ws-1 after|a, win:ws-2 before|b, win:ws-2 after|b", windowSlotList())
+  == "window before|a, window after|a, window before|b, window after|b", windowSlotList())
 local n = #sent
-onWindowDrop("a", "after|b")
-check("M2: a drop on another workspace does nothing", #sent == n and drawn() == "a,b")
 
 -- M3 / M4
 evcb("windows", abc("abcd", "a"))

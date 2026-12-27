@@ -24,9 +24,13 @@
       "label": "Position sort",
       "description": "Order entries by window position in the scrolling layout. Off: the order the compositor reports."
     },
+    "workspace_separators": {
+      "label": "Workspace lines",
+      "description": "Draw a thin line between the icons of two workspaces. Needs \"Position sort\"."
+    },
     "drag_windows": {
       "label": "Drag windows",
-      "description": "Dragging a window's icon moves its column in the scrolling layout. Needs \"Position sort\"."
+      "description": "Dragging a window's icon moves its column in the scrolling layout, also to another workspace. Needs \"Position sort\"."
     },
     "scroll_cycle": {
       "label": "Scroll window cycling",
@@ -35,6 +39,10 @@
     "merge_multi_window": {
       "label": "Merge pinned windows",
       "description": "Show one tile with a count for a pinned app that has several windows open. Off: one tile per window."
+    },
+    "max_width": {
+      "label": "Maximum width",
+      "description": "How long the taskbar may get, in pixels. 0 works it out from the bar; set it when icons are hidden too early or run into the next widget."
     },
     "show_tooltips": {
       "label": "Tooltips",

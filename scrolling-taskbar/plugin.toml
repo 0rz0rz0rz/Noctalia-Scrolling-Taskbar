@@ -1,6 +1,6 @@
 id = "0rz0rz0rz/scrolling-taskbar"
 name = "Scrolling Taskbar"
-version = "0.25.0"
+version = "0.26.0"
 plugin_api = 54
 author = "0rz0rz0rz"
 license = "MIT"
@@ -64,6 +64,13 @@ description_key = "settings.auto_sort.description"
 default = true
 
 [[setting]]
+key = "workspace_separators"
+type = "bool"
+label_key = "settings.workspace_separators.label"
+description_key = "settings.workspace_separators.description"
+default = true
+
+[[setting]]
 key = "drag_windows"
 type = "bool"
 label_key = "settings.drag_windows.label"
@@ -83,6 +90,15 @@ type = "bool"
 label_key = "settings.merge_multi_window.label"
 description_key = "settings.merge_multi_window.description"
 default = true
+
+[[setting]]
+key = "max_width"
+type = "int"
+label_key = "settings.max_width.label"
+description_key = "settings.max_width.description"
+default = 0
+min = 0
+max = 4000
 
 [[setting]]
 key = "show_tooltips"

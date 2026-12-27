@@ -33,7 +33,8 @@ local noctalia = {
   end,
   runAsync = function(a, cb) runs[#runs + 1] = { a, cb } return runOk end,
   umbriel = { action = function(a, cb)
-    sent[#sent + 1] = { a.action .. (a.window and " " .. a.window or ""), cb }
+    sent[#sent + 1] = { a.action .. (a.window and " " .. a.window or "")
+      .. (a.workspace and " " .. a.workspace .. "@" .. a.output or ""), cb }
     return true
   end },
   state = {

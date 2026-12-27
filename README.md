@@ -12,7 +12,8 @@ and your pinned apps dimmed at the end.
   and row. Move, open or close a window and the taskbar matches.
 - **Mouse**: click to focus, minimize or restore, middle-click to close, scroll to
   cycle an app's windows.
-- **Drag an icon** to move its window on the screen.
+- **Drag an icon** to move its window on the screen, also to another workspace. A thin
+  line separates the workspaces.
 - **Pinned apps**: click to launch, drag to reorder. Several windows of a
   pinned app share one icon with a count.
 - **Right-click menu** like the stock taskbar's, attached to the bar or floating.

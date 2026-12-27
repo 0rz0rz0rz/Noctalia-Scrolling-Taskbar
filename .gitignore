@@ -1,7 +1,6 @@
 # Local working files - never shipped to the public repo.
 .bak/
 .retest/
-.probes/
 docs/plans/
 docs/screenshots/
 PLAN*.md

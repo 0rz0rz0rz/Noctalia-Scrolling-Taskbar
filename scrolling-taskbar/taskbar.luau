@@ -48,6 +48,8 @@ local autoSort = true         -- auto_sort: order entries by window position
 local scrollCycle = true      -- scroll_cycle: wheel over a tile cycles its app
 local mergeMultiWindow = true -- merge_multi_window: pinned app's windows -> one tile
 local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
+local workspaceLines = true -- workspace_separators: a line between two workspaces
+local maxWidth = 0 -- max_width: 0 = worked out from the bar
 local dragWindows = true -- drag_windows: dragging a window tile moves the window
 local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
 local debugText = nil     -- transient text set by the ping IPC hook
@@ -108,11 +110,16 @@ local function fallbackPos(w)
   return w.x, y
 end
 
+local function sameWorkspace(a, b)
+  return a.workspace == b.workspace and a.output == b.output
+end
+
 -- Column numbers restart on every workspace, so the workspace orders first:
 -- this bar's own output, then the other outputs by name, then the workspace
 -- index from the `workspaces` event. Until that event arrives the number in
 -- the id ("ws-2") stands in for the index.
 local workspaceIndex = {} -- workspace id -> 1-based index on its output
+local workspaceFocus = {} -- workspace id -> the window that has or last had its focus
 
 local function workspaceRank(w)
   local ws = type(w.workspace) == "string" and w.workspace or ""
@@ -680,17 +687,14 @@ local function setHovered(windowId, pinId, more)
   end
 end
 
--- The drag type of a window tile, nil when it cannot be dragged. Dragging moves
--- the window's column, so the window needs one, the tile has to stand for that one
--- window, and the strip has to follow the layout. Slots accept the type of their own
--- workspace only: a column moves within its workspace.
-local function windowDragType(t)
-  local ws = t.w.workspace
-  if not dragWindows or not autoSort or t.count > 1 or layoutSlot(t.w) == nil
-      or type(ws) ~= "string" or ws == "" then
-    return nil
-  end
-  return "win:" .. ws
+-- Whether a window tile can be dragged. Dragging moves the window's column, so the
+-- window needs one, the tile has to stand for that one window, and the strip has to
+-- follow the layout.
+local WINDOW_DRAG_TYPE = "window"
+
+local function canDragWindow(w, count)
+  return dragWindows and autoSort and count == 1 and layoutSlot(w) ~= nil
+    and type(w.workspace) == "string" and w.workspace ~= ""
 end
 
 function onTileHover(state, key)
@@ -708,7 +712,7 @@ function onTileHover(state, key)
     end
   elseif kind == "win" and hoveredWindowId == id then
     for _, t in ipairs(displayTiles()) do
-      if t.w.id == id and windowDragType(t) ~= nil then
+      if t.w.id == id and canDragWindow(t.w, t.count) then
         return -- its own drag source took over
       end
     end
@@ -747,6 +751,7 @@ local function refreshAppearance()
   local size, spacing = 20, 6
   local opacity, indicator, indicatorColor = 0.5, true, "primary"
   local auto, cycle, merge, tips, midClose, drag = true, true, true, true, true, true
+  local lines, width = true, 0
   if type(noctalia) == "table" and type(noctalia.getConfig) == "function" then
     local v = noctalia.getConfig("icon_size")
     if type(v) == "number" then size = v end
@@ -772,6 +777,10 @@ local function refreshAppearance()
     if type(v) == "boolean" then midClose = v end
     v = noctalia.getConfig("drag_windows")
     if type(v) == "boolean" then drag = v end
+    v = noctalia.getConfig("workspace_separators")
+    if type(v) == "boolean" then lines = v end
+    v = noctalia.getConfig("max_width")
+    if type(v) == "number" then width = v end
   end
   iconSize = math.max(12, math.min(48, math.floor(size)))
   itemSpacing = math.max(0, math.min(48, math.floor(spacing)))
@@ -780,6 +789,7 @@ local function refreshAppearance()
   activeIndicatorColor = indicatorColor
   autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose, dragWindows =
     auto, cycle, merge, tips, midClose, drag
+  workspaceLines, maxWidth = lines, math.max(0, math.floor(width))
   dotSize = math.max(DOT_MIN_PX,
     math.min(DOT_MAX_PX, math.floor(iconSize * DOT_ICON_RATIO + 0.5)))
   TAIL_TILE_H = iconSize + DOT_UNDERLAP_PX
@@ -953,7 +963,7 @@ local function windowTileNode(t, dotColor, vertical)
       closeMenu()
       activateOrMinimize(tileWindowId(w.id))
     end,
-    dragType = windowDragType(t),
+    dragType = canDragWindow(t.w, t.count) and WINDOW_DRAG_TYPE or nil,
     payload = w.id,
     hovered = hoveredWindowId == w.id,
   }, vertical, children)
@@ -1100,16 +1110,17 @@ local function ringFillNode(vertical)
   })
 end
 
--- A thin line between the windows and the pins, in the dot's color. The tiles next to it
+-- A thin line between two workspaces, and between the windows and the pins, in the
+-- dot's color. The tiles next to it
 -- bring half a gap each, so half a gap more is enough room.
 local function separatorWidth()
   return math.max(1, itemSpacing / 2)
 end
 
-local function separatorNode(dotColor, vertical)
+local function separatorNode(key, dotColor, vertical)
   local along, across = separatorWidth(), TAIL_TILE_H
   return ui.row({
-    ["key"] = "sep",
+    ["key"] = key,
     ["width"] = vertical and across or along,
     ["height"] = vertical and along or across,
     ["align"] = "center",
@@ -1387,6 +1398,9 @@ local function laneNatural(g, entries)
 end
 
 local function stripBudgetPx()
+  if maxWidth > 0 then
+    return maxWidth
+  end
   local g = barGeometry()
   if g == nil then
     return 0 -- no geometry to derive from
@@ -1468,12 +1482,14 @@ end
 -- are dropped from the start instead until it fits. Slots take no room.
 local function layoutStrip(budget, tiles, notRunning)
   local items = {}
-  for _, t in ipairs(tiles) do
+  for i, t in ipairs(tiles) do
+    if i > 1 and workspaceLines and autoSort and not sameWorkspace(tiles[i - 1].w, t.w) then
+      items[#items + 1] = { kind = "sep", ref = "sep:" .. t.w.id, width = separatorWidth() }
+    end
     items[#items + 1] = { kind = "win", ref = t, width = windowTileWidth(t) }
   end
-  -- The line only exists between the two groups.
   if #tiles > 0 and #notRunning > 0 then
-    items[#items + 1] = { kind = "sep", ref = nil, width = separatorWidth() }
+    items[#items + 1] = { kind = "sep", ref = "sep", width = separatorWidth() }
   end
   for _, id in ipairs(notRunning) do
     items[#items + 1] = {
@@ -1494,6 +1510,8 @@ local function layoutStrip(budget, tiles, notRunning)
       if it.kind == "win" then
         winsSeen = winsSeen + 1
         hidden = winsSeen <= winSkip
+      elseif it.kind == "sep" then
+        hidden = #kept == 0 -- everything before the line is skipped
       end
       if not hidden then
         if used + it.width > budget then
@@ -1503,7 +1521,7 @@ local function layoutStrip(budget, tiles, notRunning)
         kept[#kept + 1] = it
       end
     end
-    -- A separator whose first pin did not fit has nothing to separate.
+    -- The tile after the line did not fit.
     if #kept > 0 and kept[#kept].kind == "sep" then
       used = used - kept[#kept].width
       kept[#kept] = nil
@@ -1613,28 +1631,24 @@ local function moreTileNode(count, vertical)
 end
 
 -- The drop slots of window tiles sit between columns: before the first tile of a
--- column and after the last column of a workspace.
-local function sameColumn(a, b)
-  return a.workspace == b.workspace and a.output == b.output and a.column == b.column
-end
-
+-- column and after the last column of a workspace. Where two workspaces meet there are
+-- two, one on each side of the line.
 local function windowSlots(kept, i)
   local w = kept[i].ref.w
-  local dragType = windowDragType({ w = w, count = 1 })
-  if dragType == nil then
-    return nil, nil, nil
+  if not canDragWindow(w, 1) then
+    return nil, nil
   end
   local function neighbour(k)
     local it = kept[k]
-    if it == nil or it.kind ~= "win" or layoutSlot(it.ref.w) == nil then
+    if it == nil or it.kind ~= "win" or layoutSlot(it.ref.w) == nil
+        or not sameWorkspace(it.ref.w, w) then
       return nil
     end
     return it.ref.w
   end
   local prev, nxt = neighbour(i - 1), neighbour(i + 1)
-  local first = prev == nil or not sameColumn(prev, w)
-  local last = nxt == nil or nxt.workspace ~= w.workspace or nxt.output ~= w.output
-  return dragType, first and "before|" .. w.id or nil, last and "after|" .. w.id or nil
+  return (prev == nil or prev.column ~= w.column) and "before|" .. w.id or nil,
+    nxt == nil and "after|" .. w.id or nil
 end
 
 render = function()
@@ -1668,16 +1682,16 @@ render = function()
       children = {}
       for i, it in ipairs(layout.kept) do
         if it.kind == "win" then
-          local dragType, before, after = windowSlots(layout.kept, i)
+          local before, after = windowSlots(layout.kept, i)
           if before ~= nil then
-            children[#children + 1] = dropZoneNode(#children + 1, before, vertical, dragType)
+            children[#children + 1] = dropZoneNode(#children + 1, before, vertical, WINDOW_DRAG_TYPE)
           end
           children[#children + 1] = windowTileNode(it.ref, dotColor, vertical)
           if after ~= nil then
-            children[#children + 1] = dropZoneNode(#children + 1, after, vertical, dragType)
+            children[#children + 1] = dropZoneNode(#children + 1, after, vertical, WINDOW_DRAG_TYPE)
           end
         elseif it.kind == "sep" then
-          children[#children + 1] = separatorNode(dotColor, vertical)
+          children[#children + 1] = separatorNode(it.ref, dotColor, vertical)
         elseif it.kind == "pin" then
           children[#children + 1] = dropZoneNode(#children + 1, "before|" .. it.ref, vertical)
           children[#children + 1] = pinTileNode(it.ref, dotColor, vertical)
@@ -1738,7 +1752,7 @@ local function sameOrder(a, b)
     return false
   end
   for i, w in ipairs(a) do
-    if b[i].id ~= w.id then
+    if b[i].id ~= w.id or b[i].workspace ~= w.workspace then
       return false
     end
   end
@@ -1798,19 +1812,20 @@ local function onCompositorEvent(event, data)
     status = "ready"
     render()
   elseif event == "workspaces" then
-    -- Only the id -> index map matters here; this event also fires on every
-    -- focus change, so an unchanged map costs no re-sort and no render.
+    -- This event also fires on every focus change. Only another index changes the
+    -- order, so nothing else costs a sort and a render.
     if type(data) ~= "table" then
       return
     end
-    local fresh, changed = {}, false
+    local fresh, focus, changed = {}, {}, false
     for _, ws in ipairs(data) do
       if type(ws) == "table" and type(ws.id) == "string" and type(ws.index) == "number" then
         fresh[ws.id] = ws.index
+        focus[ws.id] = ws.focused_window
         changed = changed or workspaceIndex[ws.id] ~= ws.index
       end
     end
-    workspaceIndex = fresh
+    workspaceIndex, workspaceFocus = fresh, focus
     if changed and autoSort and #windows > 0 then
       windows = sortForLayout(windows)
       render()
@@ -2190,51 +2205,84 @@ local function runActions(requests, onDone)
   send(1)
 end
 
--- Host callback: a window tile was dropped on "before|<window>" or
--- "after|<window>". The column it is in moves there.
-function onWindowDrop(payload, value)
-  dropGeneration = dropGeneration + 1
-  local place, anchorId = parseDropValue(value)
-  local w, anchor = windowById(payload), windowById(anchorId)
-  if w == nil or anchor == nil or w.workspace ~= anchor.workspace or w.output ~= anchor.output
-      or layoutSlot(w) == nil or layoutSlot(anchor) == nil or columnMove ~= nil then
-    render()
-    return
-  end
+-- The columns of a window's workspace, in order.
+local function columnsNextTo(w)
   local columns, seen = {}, {}
   for _, v in ipairs(windows) do
-    if v.workspace == w.workspace and v.output == w.output and layoutSlot(v) ~= nil
-        and not seen[v.column] then
+    if sameWorkspace(v, w) and layoutSlot(v) ~= nil and not seen[v.column] then
       seen[v.column] = true
       columns[#columns + 1] = v.column
     end
   end
   table.sort(columns)
-  local from, to = table.find(columns, w.column), table.find(columns, anchor.column)
-  if place == "after" then
-    to = to + 1
-  end
-  if to > from then
-    to = to - 1 -- its own column leaves the row first
-  end
-  if to == from then
+  return columns
+end
+
+-- Host callback: a window tile was dropped on "before|<window>" or
+-- "after|<window>". Its column moves there, to another workspace if need be.
+function onWindowDrop(payload, value)
+  dropGeneration = dropGeneration + 1
+  local place, anchorId = parseDropValue(value)
+  local w, anchor = windowById(payload), windowById(anchorId)
+  if w == nil or anchor == nil or layoutSlot(w) == nil or layoutSlot(anchor) == nil
+      or columnMove ~= nil then
     render()
     return
   end
+  local stays = sameWorkspace(w, anchor)
+  local columns = columnsNextTo(anchor)
+  local to = table.find(columns, anchor.column) + (place == "after" and 1 or 0)
+  local requests = {}
+  if w.active ~= true then
+    requests[1] = { action = "window-focus", window = w.id }
+  end
+  local from
+  if stays then
+    from = table.find(columns, w.column)
+    table.remove(columns, from)
+    if to > from then
+      to = to - 1 -- its own column leaves the row first
+    end
+    if to == from then
+      render()
+      return
+    end
+  else
+    local index = workspaceIndex[anchor.workspace]
+    if index == nil then
+      render()
+      return
+    end
+    requests[#requests + 1] = {
+      action = "column-move-to-workspace", workspace = index, output = anchor.output,
+    }
+    -- Umbriel puts it after the focused column over there, or at the end.
+    local focused = windowById(workspaceFocus[anchor.workspace])
+    if focused ~= nil and sameWorkspace(focused, anchor) and layoutSlot(focused) ~= nil then
+      from = table.find(columns, focused.column) + 1
+    else
+      from = #columns + 1
+    end
+  end
+  for _ = 1, math.abs(to - from) do
+    requests[#requests + 1] = { action = to < from and "column-move-left" or "column-move-right" }
+  end
 
   -- Show the result right away.
-  table.remove(columns, from)
-  table.insert(columns, to, w.column)
   local position = {}
   for i, column in ipairs(columns) do
-    position[column] = i - 1
+    position[column] = i < to and i or i + 1
   end
   local moved = {}
   for i, v in ipairs(windows) do
     local copy = table.clone(v)
     copy.active = v.id == w.id
-    if v.workspace == w.workspace and v.output == w.output and layoutSlot(v) ~= nil then
-      copy.column = position[v.column]
+    if layoutSlot(v) ~= nil then
+      if sameWorkspace(v, w) and v.column == w.column then
+        copy.workspace, copy.output, copy.column = anchor.workspace, anchor.output, to
+      elseif sameWorkspace(v, anchor) then
+        copy.column = position[v.column]
+      end
     end
     moved[i] = copy
   end
@@ -2242,13 +2290,6 @@ function onWindowDrop(payload, value)
   windows = sortForLayout(moved)
   render()
 
-  local requests = {}
-  if w.active ~= true then
-    requests[1] = { action = "window-focus", window = w.id }
-  end
-  for _ = 1, math.abs(to - from) do
-    requests[#requests + 1] = { action = to < from and "column-move-left" or "column-move-right" }
-  end
   runActions(requests, function(ok, action, err)
     if ok then
       if columnMove ~= nil then

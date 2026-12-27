@@ -14,7 +14,7 @@ moves along; drag an icon and its window moves.
 | --- | --- |
 | ID | `0rz0rz0rz/scrolling-taskbar` |
 | Entries | Bar widget: `taskbar`; panel: `menu` |
-| Version | `0.25.0` |
+| Version | `0.26.0` |
 | Needs Noctalia | `5.8.0` or newer (plugin API 54) |
 | Made for Umbriel | `1.1.0` |
 
@@ -55,15 +55,18 @@ noctalia msg panel-toggle 0rz0rz0rz/scrolling-taskbar:menu
 ### Sorting
 
 The icons follow the window positions: by workspace, then column from left to right, then
-row from top to bottom. Floating windows come last, by their position on screen.
+row from top to bottom. A thin line separates two workspaces. Floating windows come last,
+by their position on screen.
 
 ### Moving windows
 
 ![Dragging a window's icon to a new place: the window moves there](screenshots/moving.gif)
 
 Drag the icon of an open window. A gap opens where it will land; letting go off the bar
-cancels. The window moves within its workspace, and with its whole column when windows are
-stacked. Floating windows and icons with a count cannot be dragged.
+cancels. Drop it between the icons of another workspace, on that side of the line, and the
+window moves there; Umbriel then switches to that workspace. An empty workspace has no
+icons, so there is no place to drop on. Stacked windows move together. Floating windows and
+icons with a count cannot be dragged.
 
 ### Reordering pinned apps
 
@@ -92,9 +95,11 @@ Under Settings → Plugins, with the gear next to the plugin:
 | `show_active_indicator` | `bool` | `true` | Dot on the focused window's icon. |
 | `active_indicator_color` | `color` | `primary` | Color of that dot: a theme color or `#RRGGBB`. |
 | `auto_sort` | `bool` | `true` | Order the icons by window position. Off: the last focused window first. |
+| `workspace_separators` | `bool` | `true` | A thin line between two workspaces. Needs `auto_sort`. |
 | `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |
 | `scroll_cycle` | `bool` | `true` | Scrolling over an icon cycles through the app's windows. |
 | `merge_multi_window` | `bool` | `true` | One icon with a count for a pinned app with several windows. |
+| `max_width` | `int` | `0` | How long the taskbar may get in pixels, up to 4000. 0 works it out from the bar. |
 | `show_tooltips` | `bool` | `false` | Window titles and hints when hovering an icon. |
 | `middle_click_close` | `bool` | `true` | Middle-click closes the window. |
 
@@ -104,9 +109,10 @@ floating.
 
 ## Troubleshooting
 
-- **Icons are hidden although there is room**: Noctalia does not tell a widget how much
-  room it has, so the taskbar estimates it from the bar's settings and the other widgets
-  next to it. With this taskbar on two enabled bars of the same orientation, both use the
+- **Icons are hidden although there is room, or run into the next widget**: Noctalia does
+  not tell a widget how much room it has, so the taskbar estimates it from the bar's
+  settings and the other widgets next to it. Set **Maximum width** (`max_width`) to the
+  length that fits. With this taskbar on two enabled bars of the same orientation, both use the
   first bar's numbers.
 - **"... was rejected" or "could not launch ..." on the bar**: Umbriel refused the action,
   or `gtk-launch` does not know the app. The message goes away after 4 seconds, or
