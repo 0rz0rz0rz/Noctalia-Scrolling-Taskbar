@@ -1,27 +1,39 @@
 # Scrolling Taskbar
 
-A Noctalia bar widget for the Umbriel scrolling layout: one icon tile per open
-window, ordered by position in the scrolling layout (column/row; x/y for the
-floating tail). Pinned apps that are not open sit dimmed at the end.
+A [Noctalia](https://github.com/noctalia-dev/noctalia) bar widget for the Umbriel
+scrolling layout: one icon per open window, in the order the windows sit on screen,
+and your pinned apps dimmed at the end.
 
-- Left-click focuses / minimizes / restores a window, middle-click closes it
-  (disable with `middle_click_close`), wheel scroll cycles an app's windows in
-  strip order.
-- A pinned app with several windows open merges into one tile with a count.
-- Drag reorders the pinned tiles; the order persists.
-- Right-click opens a menu: pin/unpin, minimise/restore, close, close-all.
-- The width budget is derived from the live bar config on every update; tiles
-  that do not fit are hidden, never cut off — except the focused window's
-  tile, which stays visible: the strip's window start slides forward, tiles
-  never reorder.
-- A failed launch or window action shows a visible status label on the bar
-  until the next window event.
+![Moving a window across the screen: its taskbar icon moves along](scrolling-taskbar/screenshots/sorting.gif)
+
+*Move a window and its icon moves with it. Top: the taskbar, enlarged. Below: the screen.*
+
+- **Sorts itself**: icons always follow the window positions, by workspace, column
+  and row. Move, open or close a window and the taskbar matches.
+- **Mouse**: click to focus, minimize or restore, middle-click to close, scroll to
+  cycle an app's windows.
+- **Pinned apps**: click to launch, drag the icon to reorder. Several windows of a
+  pinned app share one icon with a count.
+- **Right-click menu** like the stock taskbar's, attached to the bar or floating.
+- **Always fits**: icons that do not fit are hidden, never cut off, and the focused
+  window stays visible.
+
+Drag a pinned app to reorder it:
+
+![Dragging a pinned app to a new place on the taskbar](scrolling-taskbar/screenshots/drag.gif)
+
+The right-click menu:
+
+<img src="scrolling-taskbar/screenshots/menu.png" width="384" alt="Right-click menu attached to the bar">
+
+Usage, all settings and the menu options are in the
+[plugin manual](scrolling-taskbar/README.md).
 
 ## Requirements
 
-- Noctalia 5.x with plugin API 54+ (built and tested on 5.8.0).
-- The Umbriel compositor: tiles read window positions from its scrolling
-  layout.
+- Noctalia 5.x with plugin API 54 or newer (built and tested on 5.8.0).
+- The Umbriel compositor: the taskbar reads the window positions from its
+  scrolling layout.
 
 ## Install
 
@@ -53,56 +65,16 @@ noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Task
 noctalia msg plugins enable local/scrolling-taskbar
 ```
 
-## Settings
-
-Plugin-level, edited under Settings → Plugins (gear on the plugin row):
-
-| Key                      | Default | Meaning                                               |
-| ------------------------ | ------- | ----------------------------------------------------- |
-| `icon_size`              | 16      | Icon/tile edge in px                                  |
-| `item_spacing`           | 16      | Gap between tiles in px                               |
-| `pinned_opacity`         | 0.5     | Dimming for pinned-not-open tiles (0-1)               |
-| `show_active_indicator`  | true    | Dot overlapping the focused window's icon             |
-| `active_indicator_color` | primary | Palette role token or `#RRGGBB`                       |
-| `auto_sort`              | true    | Order tiles by scrolling-layout position              |
-| `scroll_cycle`           | true    | Wheel over a tile cycles the app's windows            |
-| `merge_multi_window`     | true    | One tile with a count per multi-window pin            |
-| `show_tooltips`          | false   | Window titles and hints as hover tooltips             |
-| `middle_click_close`     | true    | Middle-click on a tile closes its window; off = no-op |
-
-## Right-click menu
-
-- A tile right-click opens a plugin-drawn layer popup (pin/unpin,
-  minimise/restore, close, close-all); the menu hides on pick. Noctalia 5.8.0
-  has no context-menu API for bar widgets, so this is a layer surface.
-- Dismiss: pick an entry, left-click anywhere outside the popup (a transparent
-  catcher layer sits under it), or re-right-click any tile.
-- Known gaps in 5.8.0: no Esc (layers have no script key path — close by
-  picking, outside click, re-right-click, or
-  `noctalia msg plugin local/scrolling-taskbar:menu all ping hide`); the menu
-  cannot open at the click point (pointer coords never reach widget scripts);
-  right-clicks below the bar strip are swallowed by the catcher, and a
-  right-click on the bar's dead zone opens the control center.
-
-## Strip width
-
-No knobs: the budget is derived from the live bar config on every update —
-widget widths by type, groups expanded (members + padding + border), spacers
-by their length, disabled widgets skipped. Budget = the space left of the
-center group minus the other start widgets, gaps, a 32px safety margin, and
-the bar's content padding when it touches the screen edge (margin_ends = 0);
-tiles past it are hidden, not clipped — except the active window's tile: when
-the prefix would hide it, the window start slides forward until it is drawn
-(the order of tiles never changes; an active tile wider than the budget is
-never drawn).
-
 ## Layout (for contributors)
 
-- `scrolling-taskbar/` — the plugin: `plugin.toml` (manifest, id
-  `local/scrolling-taskbar`), `taskbar.luau` (bar widget entry), `menu.luau`
-  - `menu-dismiss.luau` (right-click menu layers), `translations/en.json`
-  (every user-visible string — settings labels, menu rows, status labels,
-  tooltips — goes through tr()/trp() with its key there).
+- `scrolling-taskbar/` is the plugin:
+  - `plugin.toml`: manifest, id `local/scrolling-taskbar`
+  - `taskbar.luau`: the bar widget
+  - `menu.luau`: the right-click menu panel
+  - `translations/en.json`: every user-visible string, used through tr()/trp()
+  - `README.md`, `screenshots/`, `thumbnail.webp`: the manual and its images.
+    Noctalia's plugin page only shows images stored inside the plugin folder, and
+    only the first frame of a GIF, so the GIFs start in the middle of the action.
 - The source root is a container of plugin subdirs: the scanner only reads
   `<subdir>/plugin.toml`. Never move plugin.toml to the repo root.
 
