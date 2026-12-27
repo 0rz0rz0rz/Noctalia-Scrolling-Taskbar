@@ -24,6 +24,14 @@
       "label": "Position sort",
       "description": "Order entries by window position in the scrolling layout. Off: the order the compositor reports."
     },
+    "only_this_workspace": {
+      "label": "Only this workspace",
+      "description": "Show only the windows of the workspace you are on. A click on a pinned app that is open elsewhere goes there."
+    },
+    "only_this_monitor": {
+      "label": "Only this monitor",
+      "description": "Show only the windows on the monitor of the bar."
+    },
     "workspace_separators": {
       "label": "Workspace lines",
       "description": "Draw a thin line between the icons of two workspaces. Needs \"Position sort\"."
@@ -86,6 +94,7 @@
     "hidden": {
       "one": "{count} more, click to list it",
       "other": "{count} more, click to list them"
-    }
+    },
+    "pin_elsewhere": "open on another workspace or monitor - click to go there: {app}"
   }
 }

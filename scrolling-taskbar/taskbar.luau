@@ -50,6 +50,8 @@ local mergeMultiWindow = true -- merge_multi_window: pinned app's windows -> one
 local showTooltips = true     -- show_tooltips: titles/hints as hover tooltips
 local workspaceLines = true -- workspace_separators: a line between two workspaces
 local pinLine = true -- pin_separator: a line between the windows and the pinned apps
+local onlyThisWorkspace = false -- only_this_workspace: windows on visible workspaces
+local onlyThisMonitor = false -- only_this_monitor: windows on this bar's monitor
 local maxWidth = 0 -- max_width: 0 = worked out from the bar
 local dragWindows = true -- drag_windows: dragging a window tile moves the window
 local middleClickClose = true -- middle_click_close: middle-click closes the hovered window
@@ -115,20 +117,69 @@ local function sameWorkspace(a, b)
   return a.workspace == b.workspace and a.output == b.output
 end
 
+-- From the `workspaces` event.
+local workspaceIndex = {} -- workspace id -> 1-based index on its output
+local workspaceActive = {} -- workspace id -> true when it is visible on its output
+local emptyWorkspaces = {} -- output -> { id, index } of its first empty workspace
+local workspaceFocus = {} -- workspace id -> the window that has or last had its focus
+
+local function ownOutputName()
+  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
+    return barWidget.outputName()
+  end
+  return nil
+end
+
+-- Reads a `workspaces` event. True when the taskbar has to be drawn again: the event
+-- also fires on every focus change, which moves nothing.
+local workspacesSeen = ""
+
+local function readWorkspaces(list)
+  workspaceIndex, workspaceActive, emptyWorkspaces, workspaceFocus = {}, {}, {}, {}
+  local seen = {}
+  for _, ws in ipairs(list) do
+    if type(ws) == "table" and type(ws.id) == "string" and type(ws.index) == "number" then
+      local output = type(ws.output) == "string" and ws.output or ""
+      workspaceIndex[ws.id] = ws.index
+      workspaceFocus[ws.id] = ws.focused_window
+      workspaceActive[ws.id] = ws.active == true or nil
+      local empty = emptyWorkspaces[output]
+      if ws.occupied == false and (empty == nil or ws.index < empty.index) then
+        emptyWorkspaces[output] = { id = ws.id, index = ws.index }
+      end
+      seen[#seen + 1] = table.concat({ ws.id, ws.index, output, tostring(ws.active),
+        tostring(ws.occupied) }, " ")
+    end
+  end
+  local before = workspacesSeen
+  workspacesSeen = table.concat(seen, "\n")
+  return workspacesSeen ~= before
+end
+
+-- The windows the taskbar shows, see only_this_workspace and only_this_monitor.
+local function shownWindows()
+  local own = onlyThisMonitor and ownOutputName() or nil
+  local byWorkspace = onlyThisWorkspace and next(workspaceActive) ~= nil
+  if own == nil and not byWorkspace then
+    return windows
+  end
+  local shown = {}
+  for _, w in ipairs(windows) do
+    if (own == nil or w.output == own) and (not byWorkspace or workspaceActive[w.workspace]) then
+      shown[#shown + 1] = w
+    end
+  end
+  return shown
+end
+
 -- Column numbers restart on every workspace, so the workspace orders first:
 -- this bar's own output, then the other outputs by name, then the workspace
 -- index from the `workspaces` event. Until that event arrives the number in
 -- the id ("ws-2") stands in for the index.
-local workspaceIndex = {} -- workspace id -> 1-based index on its output
-local workspaceFocus = {} -- workspace id -> the window that has or last had its focus
-
 local function workspaceRank(w)
   local ws = type(w.workspace) == "string" and w.workspace or ""
   local output = type(w.output) == "string" and w.output or ""
-  local own = nil
-  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
-    own = barWidget.outputName()
-  end
+  local own = ownOutputName()
   local index = workspaceIndex[ws] or tonumber(string.match(ws, "(%d+)$")) or math.huge
   return (own == nil or output == own) and 0 or 1, output, index, ws
 end
@@ -222,7 +273,7 @@ local function pinsNotRunning()
     return tail
   end
   local running = {}
-  for _, w in ipairs(windows) do
+  for _, w in ipairs(shownWindows()) do
     if type(w.app_id) == "string" and w.app_id ~= "" then
       running[normalizeAppId(w.app_id)] = true
     end
@@ -238,12 +289,13 @@ end
 -- The tiles for the sorted windows. Several windows of a pinned app share one tile, at
 -- the place of the leftmost one; every other window has its own.
 local function displayTiles()
+  local shown = shownWindows()
   local pins = {}
   for _, id in ipairs(pinnedIds) do
     pins[normalizeAppId(id)] = true
   end
   local countByApp, firstAt = {}, {}
-  for i, w in ipairs(windows) do
+  for i, w in ipairs(shown) do
     local app = type(w.app_id) == "string" and normalizeAppId(w.app_id) or ""
     if app ~= "" and pins[app] then
       countByApp[app] = (countByApp[app] or 0) + 1
@@ -253,7 +305,7 @@ local function displayTiles()
     end
   end
   local tiles = {}
-  for i, w in ipairs(windows) do
+  for i, w in ipairs(shown) do
     local app = type(w.app_id) == "string" and normalizeAppId(w.app_id) or ""
     if mergeMultiWindow and app ~= "" and pins[app] and countByApp[app] >= 2 then
       if firstAt[app] == i then
@@ -261,7 +313,7 @@ local function displayTiles()
         local members = 0
         local activeId = nil
         local minimized, urgent = true, false
-        for _, v in ipairs(windows) do
+        for _, v in ipairs(shown) do
           if type(v.app_id) == "string" and normalizeAppId(v.app_id) == app then
             members = members + 1
             titles[#titles + 1] = displayName(v)
@@ -673,6 +725,41 @@ local function activateOrMinimize(id)
   end
 end
 
+-- The shown windows of an app, in the order of the taskbar.
+local function windowsOfApp(app)
+  local list = {}
+  for _, w in ipairs(shownWindows()) do
+    if type(w.app_id) == "string" and normalizeAppId(w.app_id) == app then
+      list[#list + 1] = w
+    end
+  end
+  return list
+end
+
+-- A window of a pinned app that this taskbar does not show, on another workspace or
+-- monitor; the one with the focus or the first one.
+local function windowElsewhere(id)
+  local app, found = normalizeAppId(id), nil
+  for _, w in ipairs(windows) do
+    if type(w.app_id) == "string" and normalizeAppId(w.app_id) == app
+        and (found == nil or w.active == true) then
+      found = w
+    end
+  end
+  return found
+end
+
+-- A click on a pinned app without a window here goes to its window elsewhere, or
+-- launches it.
+local function openPin(id)
+  local w = windowElsewhere(id)
+  if w ~= nil then
+    windowAction("window-focus", w.id)
+  else
+    launchPin(id)
+  end
+end
+
 -- What is under the pointer. Middle-clicks, right-clicks and the wheel reach the widget
 -- without a position, so the tiles report the pointer by their key ("win:<id>",
 -- "pin:<id>", "more:hidden").
@@ -753,6 +840,7 @@ local function refreshAppearance()
   local opacity, indicator, indicatorColor = 0.5, true, "primary"
   local auto, cycle, merge, tips, midClose, drag = true, true, true, true, true, true
   local lines, pinned, width = true, true, 0
+  local thisWorkspace, thisMonitor = false, false
   if type(noctalia) == "table" and type(noctalia.getConfig) == "function" then
     local v = noctalia.getConfig("icon_size")
     if type(v) == "number" then size = v end
@@ -782,6 +870,10 @@ local function refreshAppearance()
     if type(v) == "boolean" then lines = v end
     v = noctalia.getConfig("pin_separator")
     if type(v) == "boolean" then pinned = v end
+    v = noctalia.getConfig("only_this_workspace")
+    if type(v) == "boolean" then thisWorkspace = v end
+    v = noctalia.getConfig("only_this_monitor")
+    if type(v) == "boolean" then thisMonitor = v end
     v = noctalia.getConfig("max_width")
     if type(v) == "number" then width = v end
   end
@@ -792,6 +884,7 @@ local function refreshAppearance()
   activeIndicatorColor = indicatorColor
   autoSort, scrollCycle, mergeMultiWindow, showTooltips, middleClickClose, dragWindows =
     auto, cycle, merge, tips, midClose, drag
+  onlyThisWorkspace, onlyThisMonitor = thisWorkspace, thisMonitor
   workspaceLines, pinLine, maxWidth = lines, pinned, math.max(0, math.floor(width))
   dotSize = math.max(DOT_MIN_PX,
     math.min(DOT_MAX_PX, math.floor(iconSize * DOT_ICON_RATIO + 0.5)))
@@ -1053,11 +1146,12 @@ end
 local function pinTileNode(id, dotColor, vertical)
   local tooltip = nil
   if showTooltips then
-    tooltip = tr("tooltip.pin_not_running", { app = pinName(id) })
+    tooltip = tr(windowElsewhere(id) and "tooltip.pin_elsewhere" or "tooltip.pin_not_running",
+      { app = pinName(id) })
   end
   local launch = function()
     closeMenu()
-    launchPin(id)
+    openPin(id)
   end
   return tileNode({
     key = "pin:" .. id,
@@ -1082,7 +1176,7 @@ end
 -- drop starts a new generation of slots: a reused one would still be closing its gap next
 -- to the tile that just filled it.
 local dropGeneration = 0
-local function dropZoneNode(index, value, vertical, dragType)
+local function dropZoneNode(index, value, vertical, dragType, children)
   local w, h = DROP_ZONE_W, TAIL_TILE_H
   if vertical then
     w, h = TAIL_TILE_H, DROP_ZONE_W
@@ -1097,7 +1191,9 @@ local function dropZoneNode(index, value, vertical, dragType)
     ["height"] = h,
     ["expandOnDrag"] = true,
     ["hitSlop"] = DROP_HIT_SLOP,
-  })
+    ["clip"] = children ~= nil,
+    ["align"] = "center",
+  }, children)
 end
 
 -- The empty strip after the last tile, see RING_FILL_PX.
@@ -1345,10 +1441,7 @@ local function ownOutput(vertical)
   if not ok or type(outs) ~= "table" then
     return nil
   end
-  local wanted = nil
-  if type(barWidget) == "table" and type(barWidget.outputName) == "function" then
-    wanted = barWidget.outputName()
-  end
+  local wanted = ownOutputName()
   local focusedOut, first = nil, nil
   for _, o in ipairs(outs) do
     if type(o) == "table" and type(vertical and o.height or o.width) == "number" then
@@ -1621,6 +1714,7 @@ local function layoutWithMore(budget, tiles, notRunning)
   return layout
 end
 
+local drawnTiles = {} -- the tiles as last drawn, { kind, ref }: "win" a tile, "pin" an id
 local hiddenEntries = {} -- what the "+N" tile stands for, as last drawn
 
 local function moreTileNode(count, vertical)
@@ -1630,6 +1724,27 @@ local function moreTileNode(count, vertical)
     onClick = function() toggleMenu("click") end,
   }, vertical, {
     ui.label({ ["text"] = "+" .. count, ["fontSize"] = COUNT_FONT_SIZE }),
+  })
+end
+
+-- The slot that moves a window to an empty workspace. It follows the last window, and
+-- its "+" only shows while a window is dragged onto it: until then the slot is as thin
+-- as the others and cuts it off.
+local function newWorkspaceNode(vertical)
+  local empty = emptyWorkspaces[ownOutputName() or ""]
+  if empty == nil or not dragWindows or not autoSort then
+    return nil
+  end
+  local size = iconSize + itemSpacing
+  return dropZoneNode("new", "new|" .. empty.id, vertical, WINDOW_DRAG_TYPE, {
+    ui.row({
+      ["width"] = vertical and TAIL_TILE_H or size,
+      ["height"] = vertical and size or TAIL_TILE_H,
+      ["align"] = "center",
+      ["justify"] = "center",
+    }, {
+      ui.glyph({ ["name"] = "plus", ["size"] = math.floor(iconSize * 0.75), ["color"] = "primary" }),
+    }),
   })
 end
 
@@ -1677,12 +1792,25 @@ render = function()
   elseif status == "ready" then
     local notRunning = pinsNotRunning()
     local tiles = displayTiles()
-    if #tiles + #notRunning == 0 then
+    if #tiles + #notRunning == 0 and #windows > 0 then
+      drawnTiles, hiddenEntries = {}, {}
+      children = { ringFillNode(vertical) } -- all windows are elsewhere
+    elseif #tiles + #notRunning == 0 then
+      drawnTiles, hiddenEntries = {}, {}
       children = { ui.label({ ["text"] = tr("status.no_open_windows") }) }
     else
       local dotColor = dotColorToken()
       local layout = layoutWithMore(stripBudgetPx(), tiles, notRunning)
       children = {}
+      local lastWin = 0
+      for i, it in ipairs(layout.kept) do
+        lastWin = it.kind == "win" and i or lastWin
+      end
+      -- After the line before the pins, so that it is apart from the last window's slot.
+      local newAt = lastWin
+      if lastWin > 0 and layout.kept[lastWin + 1] ~= nil and layout.kept[lastWin + 1].kind == "sep" then
+        newAt = lastWin + 1
+      end
       for i, it in ipairs(layout.kept) do
         if it.kind == "win" then
           local before, after = windowSlots(layout.kept, i)
@@ -1700,6 +1828,15 @@ render = function()
           children[#children + 1] = pinTileNode(it.ref, dotColor, vertical)
         else -- endzone
           children[#children + 1] = dropZoneNode(#children + 1, "end", vertical)
+        end
+        if i == newAt then
+          children[#children + 1] = newWorkspaceNode(vertical)
+        end
+      end
+      drawnTiles = {}
+      for _, it in ipairs(layout.kept) do
+        if it.kind == "win" or it.kind == "pin" then
+          drawnTiles[#drawnTiles + 1] = it
         end
       end
       hiddenEntries = layout.more or {}
@@ -1745,6 +1882,7 @@ local COLUMN_MOVE_TICKS = 4
 local function endColumnMove()
   if columnMove ~= nil then
     windows = columnMove.latest or windows
+    workspaceActive = columnMove.active
     columnMove = nil
     render()
   end
@@ -1760,6 +1898,20 @@ local function sameOrder(a, b)
     end
   end
   return true
+end
+
+-- The tile under a resting pointer goes away without a hover event when its window
+-- closes or is not shown any more; a middle-click would then act on that window.
+local function dropStaleHover()
+  if hoveredWindowId == nil then
+    return
+  end
+  for _, w in ipairs(shownWindows()) do
+    if w.id == hoveredWindowId then
+      return
+    end
+  end
+  hoveredWindowId = nil
 end
 
 local function onCompositorEvent(event, data)
@@ -1807,30 +1959,25 @@ local function onCompositorEvent(event, data)
         and type(noctalia.state.set) == "function" then
       noctalia.state.set("lastWindows", windows)
     end
-    -- The tile under a resting pointer goes away without a hover event when its
-    -- window closes; a second middle-click would then act on the closed window.
-    if hoveredWindowId ~= nil and windowById(hoveredWindowId) == nil then
-      hoveredWindowId = nil
-    end
+    dropStaleHover()
     status = "ready"
     render()
   elseif event == "workspaces" then
-    -- This event also fires on every focus change. Only another index changes the
-    -- order, so nothing else costs a sort and a render.
     if type(data) ~= "table" then
       return
     end
-    local fresh, focus, changed = {}, {}, false
-    for _, ws in ipairs(data) do
-      if type(ws) == "table" and type(ws.id) == "string" and type(ws.index) == "number" then
-        fresh[ws.id] = ws.index
-        focus[ws.id] = ws.focused_window
-        changed = changed or workspaceIndex[ws.id] ~= ws.index
-      end
+    local changed = readWorkspaces(data)
+    if columnMove ~= nil then
+      columnMove.active = workspaceActive
     end
-    workspaceIndex, workspaceFocus = fresh, focus
-    if changed and autoSort and #windows > 0 then
-      windows = sortForLayout(windows)
+    if type(noctalia.state) == "table" and type(noctalia.state.set) == "function" then
+      noctalia.state.set("lastWorkspaces", data)
+    end
+    if changed and #windows > 0 then
+      if autoSort then
+        windows = sortForLayout(windows)
+      end
+      dropStaleHover()
       render()
     end
   elseif event == "reset" then
@@ -1856,6 +2003,10 @@ local function seedWindowsFromState()
   if type(noctalia) ~= "table" or type(noctalia.state) ~= "table"
       or type(noctalia.state.get) ~= "function" then
     return
+  end
+  local workspaces = noctalia.state.get("lastWorkspaces")
+  if type(workspaces) == "table" then
+    readWorkspaces(workspaces)
   end
   local seeded = noctalia.state.get("lastWindows")
   if type(seeded) ~= "table" then
@@ -1899,7 +2050,7 @@ if type(noctalia) == "table" and type(noctalia.state) == "table"
     if type(pick) == "table" and pick.owner == ownerToken and type(pick.ids) == "table" then
       for i, id in ipairs(pick.ids) do
         if pick.action == "launch" then
-          launchPin(id)
+          openPin(id)
           continue
         end
         -- The host refuses an action while 16 replies are pending, so "Close
@@ -2000,14 +2151,12 @@ local function menuTargetSnapshot(windowId, pinId)
   local peers = {}
   local pinned = false
   if app ~= nil then
-    for _, v in ipairs(windows) do
-      if type(v.app_id) == "string" and normalizeAppId(v.app_id) == app then
-        ids[#ids + 1] = v.id
-        peers[#peers + 1] = {
-          id = v.id, title = displayName(v),
-          minimized = v.minimized == true, minimizable = v.minimizable == true,
-        }
-      end
+    for _, v in ipairs(windowsOfApp(app)) do
+      ids[#ids + 1] = v.id
+      peers[#peers + 1] = {
+        id = v.id, title = displayName(v),
+        minimized = v.minimized == true, minimizable = v.minimizable == true,
+      }
     end
     for _, id in ipairs(pinnedIds) do
       if normalizeAppId(id) == app then
@@ -2118,10 +2267,8 @@ function onScroll(axis, steps, startsGesture)
       if type(tw) == "table" and type(tw.app_id) == "string"
           and normalizeAppId(tw.app_id) == app then
         if tile.count >= 2 then
-          for _, w in ipairs(windows) do
-            if type(w.app_id) == "string" and normalizeAppId(w.app_id) == app then
-              peers[#peers + 1] = w.id
-            end
+          for _, w in ipairs(windowsOfApp(app)) do
+            peers[#peers + 1] = w.id
           end
         else
           peers[#peers + 1] = tw.id
@@ -2227,6 +2374,14 @@ function onWindowDrop(payload, value)
   dropGeneration = dropGeneration + 1
   local place, anchorId = parseDropValue(value)
   local w, anchor = windowById(payload), windowById(anchorId)
+  if place == "new" then
+    -- An empty workspace: like a window there, but without one.
+    for output, empty in pairs(emptyWorkspaces) do
+      if empty.id == anchorId then
+        anchor = { id = "", workspace = empty.id, output = output, column = 0, row = 0 }
+      end
+    end
+  end
   if w == nil or anchor == nil or layoutSlot(w) == nil or layoutSlot(anchor) == nil
       or columnMove ~= nil then
     render()
@@ -2234,7 +2389,8 @@ function onWindowDrop(payload, value)
   end
   local stays = sameWorkspace(w, anchor)
   local columns = columnsNextTo(anchor)
-  local to = table.find(columns, anchor.column) + (place == "after" and 1 or 0)
+  local to = place == "new" and #columns + 1
+    or table.find(columns, anchor.column) + (place == "after" and 1 or 0)
   local requests = {}
   if w.active ~= true then
     requests[1] = { action = "window-focus", window = w.id }
@@ -2289,7 +2445,18 @@ function onWindowDrop(payload, value)
     end
     moved[i] = copy
   end
-  columnMove = { ticks = COLUMN_MOVE_TICKS, latest = windows }
+  columnMove = { ticks = COLUMN_MOVE_TICKS, latest = windows, active = workspaceActive }
+  if not stays then
+    -- Umbriel shows the workspace the column goes to.
+    local active = {}
+    for _, v in ipairs(windows) do
+      if v.output ~= anchor.output then
+        active[v.workspace] = workspaceActive[v.workspace]
+      end
+    end
+    active[anchor.workspace] = true
+    workspaceActive = active
+  end
   windows = sortForLayout(moved)
   render()
 
@@ -2308,7 +2475,37 @@ function onWindowDrop(payload, value)
   end)
 end
 
+-- "focus <n>": the n-th icon from the left, for a keybind. A window gets the focus, an
+-- icon with a count goes on to its next window when it has the focus already, and a
+-- pinned app opens.
+local function focusTile(n)
+  local it = drawnTiles[n]
+  if it == nil then
+    return
+  end
+  closeMenu()
+  if it.kind == "pin" then
+    openPin(it.ref)
+    return
+  end
+  local tile = it.ref
+  local id = tile.activeId or tile.w.id
+  if tile.count > 1 and tile.activeId ~= nil then
+    local list = windowsOfApp(normalizeAppId(tile.w.app_id))
+    for i, w in ipairs(list) do
+      if w.id == tile.activeId then
+        id = list[i % #list + 1].id
+      end
+    end
+  end
+  windowAction("window-focus", id)
+end
+
 function onIpc(event, payload)
+  if event == "focus" then
+    focusTile(tonumber(payload))
+    return
+  end
   -- Test hook: noctalia msg plugin 0rz0rz0rz/scrolling-taskbar:taskbar all ping [text]
   if event == "ping" then
     local extra = ""

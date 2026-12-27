@@ -42,6 +42,9 @@ Add the **Scrolling Taskbar** widget (`taskbar`) to a bar in Settings → Bar.
   a count. It acts on the app's focused window, else on the leftmost one.
 - **Marks on an icon**: a dot for the focused window, a small minus badge for a
   minimized one, a dot in the error color for one that asks for attention.
+- **Fewer icons**: **Only this workspace** and **Only this monitor** in the settings hide the
+  other windows. A pinned app that is open elsewhere then looks like one that is not open;
+  a click on it goes to its window.
 - **+N**: icons that do not fit are hidden, and **+N** at the end counts them. Click it
   for a list, and pick a window to focus it or a pinned app to launch it. The focused
   window always keeps its icon.
@@ -50,6 +53,25 @@ This command opens the same list with all windows, for a keybind for example:
 
 ```sh
 noctalia msg panel-toggle 0rz0rz0rz/scrolling-taskbar:menu
+```
+
+### Keyboard shortcuts
+
+This command focuses the third icon from the left. On an icon with a count, repeating it
+goes through the app's windows; a pinned app that is not open is launched:
+
+```sh
+noctalia msg plugin 0rz0rz0rz/scrolling-taskbar:taskbar focused focus 3
+```
+
+`focused` picks the taskbar on the monitor you are on. The plugin adds no shortcut of its
+own; bind the command in Umbriel (pick free combinations, `Mod+1` is often the first
+workspace):
+
+```toml
+[keybinds]
+"Mod+Alt+1" = "spawn noctalia msg plugin 0rz0rz0rz/scrolling-taskbar:taskbar focused focus 1"
+"Mod+Alt+2" = "spawn noctalia msg plugin 0rz0rz0rz/scrolling-taskbar:taskbar focused focus 2"
 ```
 
 ### Sorting
@@ -64,9 +86,10 @@ by their position on screen.
 
 Drag the icon of an open window. A gap opens where it will land; letting go off the bar
 cancels. Drop it between the icons of another workspace, on that side of the line, and the
-window moves there; Umbriel then switches to that workspace. An empty workspace has no
-icons, so there is no place to drop on. Stacked windows move together. Floating windows and
-icons with a count cannot be dragged.
+window moves there; Umbriel then switches to that workspace. Drag further right, past the
+line before the pinned apps, and a slot with a **+** opens: dropping there moves the window
+to the first empty workspace of that monitor. Stacked windows move together. Floating
+windows and icons with a count cannot be dragged.
 
 ### Reordering pinned apps
 
@@ -95,6 +118,8 @@ Under Settings → Plugins, with the gear next to the plugin:
 | `show_active_indicator` | `bool` | `true` | Dot on the focused window's icon. |
 | `active_indicator_color` | `color` | `primary` | Color of that dot: a theme color or `#RRGGBB`. |
 | `auto_sort` | `bool` | `true` | Order the icons by window position. Off: the last focused window first. |
+| `only_this_workspace` | `bool` | `false` | Show only the windows of the workspace you are on (with several monitors: of each visible one). |
+| `only_this_monitor` | `bool` | `false` | Show only the windows on the monitor of the bar. |
 | `workspace_separators` | `bool` | `true` | A thin line between two workspaces. Needs `auto_sort`. |
 | `pin_separator` | `bool` | `true` | A thin line between the open windows and the pinned apps that are not open. |
 | `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |

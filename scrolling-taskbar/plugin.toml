@@ -64,6 +64,20 @@ description_key = "settings.auto_sort.description"
 default = true
 
 [[setting]]
+key = "only_this_workspace"
+type = "bool"
+label_key = "settings.only_this_workspace.label"
+description_key = "settings.only_this_workspace.description"
+default = false
+
+[[setting]]
+key = "only_this_monitor"
+type = "bool"
+label_key = "settings.only_this_monitor.label"
+description_key = "settings.only_this_monitor.description"
+default = false
+
+[[setting]]
 key = "workspace_separators"
 type = "bool"
 label_key = "settings.workspace_separators.label"
