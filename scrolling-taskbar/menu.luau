@@ -7,7 +7,7 @@
 -- "menuTarget" and toggles the panel; onOpen reads it. The script lives on after a close,
 -- so onOpen resets everything. "menuOpen" tells the widget whether the panel is open.
 --
--- The rows are those of the built-in taskbar's menu.
+-- The rows are those of the built-in taskbar's menu, and Forget Position.
 
 -- tr() exists only as noctalia.tr. The tests define a bare one; without either, the key
 -- itself is shown.
@@ -154,6 +154,11 @@ local function buildRows()
   if type(target.appId) == "string" and target.appId ~= "" then
     add("pin", target.pinned == true and tr("menu.unpin") or tr("menu.pin"),
       function() togglePin(target.appId) end)
+    if target.positioned == true then
+      add("forget", tr("menu.forget_position"), function() -- positions.luau watches it
+        noctalia.state.set("forgetPosition", normalizeAppId(target.appId))
+      end)
+    end
   end
   for i, action in ipairs(type(target.actions) == "table" and target.actions or {}) do
     add("action" .. i, action.name, function() launchAction(action) end)

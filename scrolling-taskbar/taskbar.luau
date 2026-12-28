@@ -10,6 +10,8 @@
 --   input     onTileHover / onHover say what is under the pointer; the clicks, the wheel
 --             and the menu act on that; onPinDrop and onWindowDrop finish a drag
 --
+-- positions.luau, a service, moves new windows to their last place (remember_positions).
+--
 -- Outside the host every host call is skipped, so `luau taskbar.luau` checks that the
 -- file loads, and the tests run it behind a mock host.
 --
@@ -2137,8 +2139,11 @@ end
 -- comes with all windows of its app, for Close All. nil when nothing is under the
 -- pointer.
 local function menuTargetSnapshot(windowId, pinId)
+  local positions = noctalia.state.get("positionApps") -- from positions.luau
+  positions = type(positions) == "table" and positions or {}
   if windowId == nil and pinId ~= nil then
     return { pin = pinId, appId = pinId, title = pinId, pinned = true,
+      positioned = positions[normalizeAppId(pinId)] == true,
       actions = desktopEntry(pinId).actions }
   end
   local w = windowId ~= nil and windowById(tileWindowId(windowId)) or nil
@@ -2172,6 +2177,7 @@ local function menuTargetSnapshot(windowId, pinId)
     minimized = w.minimized == true,
     minimizable = w.minimizable == true,
     pinned = pinned,
+    positioned = app ~= nil and positions[app] == true,
     appWindowIds = ids,
     -- A merged tile offers a minimise/restore row per window, like the stock
     -- menu; a single-window tile only its own.

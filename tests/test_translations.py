@@ -22,6 +22,7 @@ HERE = pathlib.Path(__file__).resolve().parent  # tests/
 SRC_FILES = [
     HERE.parent / "scrolling-taskbar" / "menu.luau",
     HERE.parent / "scrolling-taskbar" / "taskbar.luau",
+    HERE.parent / "scrolling-taskbar" / "positions.luau",
 ]
 
 # tr("key") / tr("key", ...) with a double-quoted literal key only; a

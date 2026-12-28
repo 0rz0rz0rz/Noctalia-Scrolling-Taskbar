@@ -135,4 +135,9 @@ onMiddleClick()
 check("M7: a middle-click closes", sent[#sent][1] == "window-close b", sent[#sent][1])
 onRightClick()
 check("M7: a right-click opens the menu", STATE["menuTarget"].id == "b")
+check("M7: without a remembered position", STATE["menuTarget"].positioned == false)
+STATE["positionApps"] = { appb = true, steam = true }
+check("M7: with one", menuTargetSnapshot("b").positioned == true
+  and menuTargetSnapshot(nil, "Steam").positioned == true
+  and menuTargetSnapshot("a").positioned == false)
 ''')

@@ -71,7 +71,7 @@ def checks(topics):
         yield test.stem, lambda test=test: run_test(test)
     if topics:
         return
-    for name in ("taskbar", "menu"):
+    for name in ("taskbar", "menu", "positions"):
         yield f"load {name}.luau", lambda name=name: run(["luau", PLUGIN / f"{name}.luau"])
     yield "ruff", (lambda: run(["ruff", "check", "."])) if shutil.which("ruff") else None
     yield "noctalia lint", (lambda: run(["noctalia", "plugins", "lint", PLUGIN])) if shutil.which("noctalia") else None

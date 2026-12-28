@@ -1,6 +1,6 @@
 id = "0rz0rz0rz/scrolling-taskbar"
 name = "Scrolling Taskbar"
-version = "0.26.0"
+version = "0.27.0"
 plugin_api = 54
 author = "0rz0rz0rz"
 license = "MIT"
@@ -99,6 +99,13 @@ description_key = "settings.drag_windows.description"
 default = true
 
 [[setting]]
+key = "remember_positions"
+type = "bool"
+label_key = "settings.remember_positions.label"
+description_key = "settings.remember_positions.description"
+default = false
+
+[[setting]]
 key = "scroll_cycle"
 type = "bool"
 label_key = "settings.scroll_cycle.label"
@@ -143,6 +150,12 @@ entry = "taskbar.luau"
   # onMiddleClick().
   [widget.actions]
   middle = "none"
+
+# Moves new windows to their last place (remember_positions). A service runs once, however
+# many bars there are.
+[[service]]
+id = "positions"
+entry = "positions.luau"
 
 # The right-click menu. Being a panel, it gets Noctalia's own panel settings on the
 # plugin's settings page: Placement (Attached / Floating), Open Near Clicked Widget,

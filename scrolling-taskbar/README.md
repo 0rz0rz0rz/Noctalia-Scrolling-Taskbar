@@ -13,8 +13,8 @@ moves along; drag an icon and its window moves.
 | Field | Value |
 | --- | --- |
 | ID | `0rz0rz0rz/scrolling-taskbar` |
-| Entries | Bar widget: `taskbar`; panel: `menu` |
-| Version | `0.26.0` |
+| Entries | Bar widget: `taskbar`; panel: `menu`; service: `positions` |
+| Version | `0.27.0` |
 | Needs Noctalia | `5.8.0` or newer (plugin API 54) |
 | Made for Umbriel | `1.1.0` |
 
@@ -91,6 +91,23 @@ line before the pinned apps, and a slot with a **+** opens: dropping there moves
 to the first empty workspace of that monitor. Stacked windows move together. Floating
 windows and icons with a count cannot be dragged.
 
+### Remembering window positions
+
+Turn on **Remember window positions** in the settings (off by default), and an app that
+opens again moves back to its last place: a chat you keep left of the browser returns to
+the left of the browser. There is nothing to set up, the last place is where you last had
+the window. The taskbar remembers which app was left of which, so it also works while some
+of them are closed.
+
+- Umbriel first opens the window next to the focused one, so you see it move over.
+- Only the first window of an app goes to its place; further ones open as usual. Floating
+  windows, dialogs and windows that open in the background are left alone.
+- The place counts within the workspace the window opens on. For a fixed workspace, use
+  `default_workspace` in a window rule of Umbriel.
+- What is open before Noctalia starts is not moved.
+- **Forget Position** in the right-click menu: the app opens as usual the next time, and
+  is remembered from there.
+
 ### Reordering pinned apps
 
 ![Dragging a pinned app to a new place on the taskbar](screenshots/drag.gif)
@@ -102,7 +119,7 @@ every bar with this taskbar.
 
 ![Right-click menu attached to the bar](screenshots/menu.png)
 
-It offers pin/unpin, the app's own actions ("New Window", ...), minimise/restore,
+It offers pin/unpin, **Forget Position** (see above), the app's own actions ("New Window", ...), minimise/restore,
 close and close all, whichever apply. Close it by picking an entry, with Esc, by
 clicking elsewhere, or by right-clicking the same icon again.
 
@@ -123,6 +140,7 @@ Under Settings → Plugins, with the gear next to the plugin:
 | `workspace_separators` | `bool` | `true` | A thin line between two workspaces. Needs `auto_sort`. |
 | `pin_separator` | `bool` | `true` | A thin line between the open windows and the pinned apps that are not open. |
 | `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |
+| `remember_positions` | `bool` | `false` | A reopened app moves back to its last place among the open windows. |
 | `scroll_cycle` | `bool` | `true` | Scrolling over an icon cycles through the app's windows. |
 | `merge_multi_window` | `bool` | `true` | One icon with a count for a pinned app with several windows. |
 | `max_width` | `int` | `0` | How long the taskbar may get in pixels, up to 4000. 0 works it out from the bar. |
@@ -153,7 +171,8 @@ floating.
 
 - **Files read**: `<app id>.desktop` in the XDG data folders, for an app's own actions in
   the menu (names stay untranslated).
-- **Files written**: `pin-order.json` in the plugin's data folder.
+- **Files written**: `pin-order.json` in the plugin's data folder, and `positions.json` with
+  **Remember window positions** on: app ids only, no window titles.
 - **Noctalia's config**: pins are shared with the built-in taskbar
   (`widget.taskbar.pinned`). Pin and Unpin change that setting, dragging does not.
 - **Processes**: `sh`, `setsid` and `gtk-launch` for a pinned app, `noctalia msg config-set`

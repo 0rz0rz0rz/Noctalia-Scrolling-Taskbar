@@ -44,6 +44,10 @@
       "label": "Drag windows",
       "description": "Dragging a window's icon moves its column in the scrolling layout, also to another workspace. Needs \"Position sort\"."
     },
+    "remember_positions": {
+      "label": "Remember window positions",
+      "description": "An app that opens again moves back to its last place among the open windows."
+    },
     "scroll_cycle": {
       "label": "Scroll window cycling",
       "description": "Scrolling over a window tile cycles that app's windows."
@@ -68,6 +72,7 @@
   "menu": {
     "pin": "Pin",
     "unpin": "Unpin",
+    "forget_position": "Forget Position",
     "minimise": "Minimise",
     "restore": "Restore",
     "minimise_window": "Minimise: {title}",

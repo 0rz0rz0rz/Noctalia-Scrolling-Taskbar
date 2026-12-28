@@ -333,6 +333,18 @@ check("M18: config-set removes the pin id, others kept in order",
   payload18)
 check("M18: no umbriel action, menu closed on pick",
   #actionCalls == 0 and closes == 1, "n=" .. closes)
+mockTarget = { ["pin"] = "Gamehub", ["appId"] = "Gamehub", ["title"] = "gamehub",
+  ["pinned"] = true, ["positioned"] = true }
+openMenu()
+check("M18: with a remembered position also Forget Position",
+  labels() == "menu.unpin|menu.forget_position", labels())
+stateSets = {}
+pick("forget")
+local forgot = nil
+for _, set in ipairs(stateSets) do
+  if set["key"] == "forgetPosition" then forgot = set["value"] end
+end
+check("M18: which hands the app to positions.luau", forgot == "gamehub", tostring(forgot))
 
 -- ---- M19: the pin entry stays state-driven (Pin when not pinned) ----------
 mockTarget = { ["pin"] = "termshell", ["appId"] = "termshell", ["title"] = "termshell",

@@ -16,6 +16,8 @@ and your pinned apps dimmed at the end.
   line separates the workspaces.
 - **Your choice**: all windows, or only those of this workspace or this monitor. A command
   for keybinds focuses the first, second, third... icon.
+- **Remembers places** (optional): an app that opens again moves back to where it was
+  among the open windows.
 - **Pinned apps**: click to launch, drag to reorder. Several windows of a
   pinned app share one icon with a count.
 - **Right-click menu** like the stock taskbar's, attached to the bar or floating.
