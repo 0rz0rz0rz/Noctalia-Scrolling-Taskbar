@@ -8,6 +8,8 @@ and your pinned apps dimmed at the end.
 
 *Move a window and its icon moves with it. Top: the taskbar, enlarged. Below: the screen.*
 
+**[Install it in three steps](#install)** · [Manual](scrolling-taskbar/README.md)
+
 - **Sorts itself**: icons always follow the window positions, by workspace, column
   and row. Move, open or close a window and the taskbar matches.
 - **Mouse**: click to focus, minimize or restore, middle-click to close, scroll to
@@ -39,45 +41,100 @@ The right-click menu:
 Usage, all settings and the menu options are in the
 [plugin manual](scrolling-taskbar/README.md).
 
-## Requirements
-
-- Noctalia 5.8.0 or newer (plugin API 54).
-- The Umbriel compositor: the taskbar reads the window positions from its
-  scrolling layout.
-- `gtk-launch` and `setsid` to start pinned apps.
-
 ## Install
 
-The repo root is the plugin source root: the scanner reads
-`scrolling-taskbar/plugin.toml`. Point a source at the repo root, not at the
-`scrolling-taskbar/` subdir.
+Three steps: download a folder, tell Noctalia about it, and put the taskbar on your bar.
 
-**Git source (recommended):**
+**Before you start**, check that you have:
 
-1. Settings → Plugins → **Add source** → git →
-   `https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar`
-2. Enable **Scrolling Taskbar** with its toggle.
-3. Add the bar widget from the add-widget picker (id
-   `0rz0rz0rz/scrolling-taskbar:taskbar`).
+- **Noctalia 5.8.0 or newer**: `noctalia --version` tells you.
+- **Umbriel** as your compositor, with its scrolling layout. Under another compositor the
+  taskbar shows no windows.
+- **git**, `gtk-launch` and `setsid`. On Arch: `sudo pacman -S --needed git gtk3 util-linux`
 
-**Download / clone + path source:**
+### 1. Download the plugin
 
-1. `git clone https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar` (or
-   download the ZIP and unpack it).
-2. Settings → Plugins → **Add source** → local directory → the repo root.
-3. Enable + add the widget as above.
+Open a terminal and run:
 
-Command-line equivalents:
+```sh
+git clone https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar ~/Noctalia-Scrolling-Taskbar
+```
 
-```bash
-noctalia msg plugins source add scrolling-taskbar git https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar
-# or a path source:
+Keep this folder: Noctalia runs the plugin from it.
+
+### 2. Turn it on
+
+Do this in Noctalia's settings **or** in the terminal. Both do the same.
+
+**In Noctalia's settings**
+
+1. Open the settings and click **Plugins** on the left.
+2. Under **Sources**, click **Add Source**.
+3. Fill in the three fields:
+
+   | Field | What to enter |
+   | --- | --- |
+   | **Kind** | **Path** (not Git, that does not work for this plugin yet) |
+   | **Source ID** | `scrolling-taskbar` |
+   | **Location** | `~/Noctalia-Scrolling-Taskbar` |
+
+4. Click **Add Source** to save it.
+5. **Scrolling Taskbar** now appears in the list under **Plugins**. Turn on its switch.
+
+**Or in the terminal**
+
+```sh
 noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Taskbar
 noctalia msg plugins enable 0rz0rz0rz/scrolling-taskbar
 ```
 
-Coming from 0.24 or older? The ID was `local/scrolling-taskbar`: enable the plugin and add
-its widget again. Pins and their order are kept.
+The first command tells Noctalia where the folder is, the second one turns the plugin on.
+
+### 3. Put it on your bar
+
+1. Open Noctalia's settings and click your bar on the left, for example **Bar: default**.
+2. Under **Bar Widgets**, choose where the taskbar should sit: **Start**, **Center** or
+   **End**. Click **Add Widget** there.
+3. Search for **Scrolling Taskbar** and click it.
+
+Done: your open windows now show up as icons on the bar. If Noctalia's own **Taskbar** is on
+the bar too, you can remove it.
+
+### What next?
+
+- **Pin an app**: right-click its icon and choose **Pin**.
+- **Change the settings**: Settings → **Plugins** → the gear next to **Scrolling Taskbar**.
+- **Everything else** is in the [manual](scrolling-taskbar/README.md).
+
+### If something is wrong
+
+| What you see | What to do |
+| --- | --- |
+| **Scrolling Taskbar** is not in the widget list | Run `noctalia msg plugins list`. If the plugin is not in there, repeat step 2 and check that the path is the folder from step 1. |
+| The taskbar is on the bar but shows no windows | Check that you are in an Umbriel session: `umbriel windows` lists your windows. |
+| Icons are missing or overlap other widgets | See [Troubleshooting](scrolling-taskbar/README.md#troubleshooting) in the manual. |
+
+### Update
+
+```sh
+git -C ~/Noctalia-Scrolling-Taskbar pull
+noctalia msg config-reload
+```
+
+Coming from 0.24 or older? The plugin has a new ID, so turn it on again (the switch or the
+second command in step 2) and add it to your bar again (step 3). Your pins and their order are kept.
+
+### Uninstall
+
+Remove the widget from your bar. Then turn the plugin off and remove its source under
+**Plugins** in the settings, or run:
+
+```sh
+noctalia msg plugins disable 0rz0rz0rz/scrolling-taskbar
+noctalia msg plugins source remove scrolling-taskbar
+```
+
+After that you can delete the folder `~/Noctalia-Scrolling-Taskbar`.
 
 ## Development
 
