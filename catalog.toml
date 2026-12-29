@@ -1,0 +1,14 @@
+# Written by tools/catalog.py from the plugin.toml files - do not edit.
+# Noctalia reads this list when the repository is added as a Git source.
+
+[[plugin]]
+id = "0rz0rz0rz/scrolling-taskbar"
+name = "Scrolling Taskbar"
+version = "0.26.0"
+author = "0rz0rz0rz"
+license = "MIT"
+icon = "columns-3"
+description = "Taskbar whose icons follow the window order of Umbriel's scrolling layout, with pinned apps and a right-click menu."
+plugin_api = 54
+dependencies = ["umbriel", "noctalia", "sh", "setsid", "gtk-launch"]
+tags = ["umbriel", "bar", "panel", "productivity", "utility"]

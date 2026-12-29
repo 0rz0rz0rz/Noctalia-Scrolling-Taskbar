@@ -73,6 +73,7 @@ def checks(topics):
         return
     for name in ("taskbar", "menu"):
         yield f"load {name}.luau", lambda name=name: run(["luau", PLUGIN / f"{name}.luau"])
+    yield "catalog.toml", lambda: run([sys.executable, ROOT / "tools" / "catalog.py", "--check"])
     yield "ruff", (lambda: run(["ruff", "check", "."])) if shutil.which("ruff") else None
     yield "noctalia lint", (lambda: run(["noctalia", "plugins", "lint", PLUGIN])) if shutil.which("noctalia") else None
     script = os.environ.get("NOCTALIA_VALIDATOR")

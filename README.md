@@ -8,7 +8,7 @@ and your pinned apps dimmed at the end.
 
 *Move a window and its icon moves with it. Top: the taskbar, enlarged. Below: the screen.*
 
-**[Install it in three steps](#install)** · [Manual](scrolling-taskbar/README.md)
+**[Install it in two steps](#install)** · [Manual](scrolling-taskbar/README.md)
 
 - **Sorts itself**: icons always follow the window positions, by workspace, column
   and row. Move, open or close a window and the taskbar matches.
@@ -41,7 +41,7 @@ Usage, all settings and the menu options are in the
 
 ## Install
 
-Three steps: download a folder, tell Noctalia about it, and put the taskbar on your bar.
+Two steps: add the plugin to Noctalia, then put it on your bar.
 
 **Before you start**, check that you have:
 
@@ -50,50 +50,43 @@ Three steps: download a folder, tell Noctalia about it, and put the taskbar on y
   taskbar shows no windows.
 - **git**, `gtk-launch` and `setsid`. On Arch: `sudo pacman -S --needed git gtk3 util-linux`
 
-### 1. Download the plugin
-
-Open a terminal and run:
-
-```sh
-git clone https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar ~/Noctalia-Scrolling-Taskbar
-```
-
-Keep this folder: Noctalia runs the plugin from it.
-
-### 2. Turn it on
+### 1. Add the plugin
 
 Do this in Noctalia's settings **or** in the terminal. Both do the same.
 
 **In Noctalia's settings**
 
 1. Open the settings and click **Plugins** on the left.
-2. Under **Sources**, click **Add Source**.
+2. Unfold **Sources** and click **Add Source**.
 3. Fill in the three fields:
 
    | Field | What to enter |
    | --- | --- |
-   | **Kind** | **Path** (not Git, that does not work for this plugin yet) |
+   | **Kind** | **Git** |
    | **Source ID** | `scrolling-taskbar` |
-   | **Location** | `~/Noctalia-Scrolling-Taskbar` |
+   | **Location** | `https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar` |
 
 4. Click **Add Source** to save it.
-5. **Scrolling Taskbar** now appears in the list under **Plugins**. Turn on its switch.
+5. Under **Plugins**, click **Browse Plugins** and search for **Scrolling Taskbar**.
+6. Click it, then click **Add to Noctalia**.
 
 **Or in the terminal**
 
 ```sh
-noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Taskbar
+noctalia msg plugins source add scrolling-taskbar git https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar
 noctalia msg plugins enable 0rz0rz0rz/scrolling-taskbar
 ```
 
-The first command tells Noctalia where the folder is, the second one turns the plugin on.
+The first command tells Noctalia where the plugin is, the second one downloads it and turns
+it on.
 
-### 3. Put it on your bar
+### 2. Put it on your bar
 
 1. Open Noctalia's settings and click your bar on the left, for example **Bar: default**.
-2. Under **Bar Widgets**, choose where the taskbar should sit: **Start**, **Center** or
-   **End**. Click **Add Widget** there.
-3. Search for **Scrolling Taskbar** and click it.
+2. Open the tab **Widget List**.
+3. Choose where the taskbar should sit: **Start**, **Center** or **End**. Click **Add
+   Widget** there.
+4. Search for **Scrolling Taskbar** and click it.
 
 Done: your open windows now show up as icons on the bar. If Noctalia's own **Taskbar** is on
 the bar too, you can remove it.
@@ -108,19 +101,21 @@ the bar too, you can remove it.
 
 | What you see | What to do |
 | --- | --- |
-| **Scrolling Taskbar** is not in the widget list | Run `noctalia msg plugins list`. If the plugin is not in there, repeat step 2 and check that the path is the folder from step 1. |
+| **Scrolling Taskbar** is not in the widget list | Run `noctalia msg plugins list`. If the plugin is not in there, or says `disabled`, repeat step 1. |
 | The taskbar is on the bar but shows no windows | Check that you are in an Umbriel session: `umbriel windows` lists your windows. |
 | Icons are missing or overlap other widgets | See [Troubleshooting](scrolling-taskbar/README.md#troubleshooting) in the manual. |
 
 ### Update
 
+Noctalia looks for new versions by itself, unless you changed **Auto-Update Plugins** (under
+**Plugins** → **Sources**). To update now:
+
 ```sh
-git -C ~/Noctalia-Scrolling-Taskbar pull
-noctalia msg config-reload
+noctalia msg plugins update scrolling-taskbar
 ```
 
-Coming from 0.24 or older? The plugin has a new ID, so turn it on again (the switch or the
-second command in step 2) and add it to your bar again (step 3). Your pins and their order are kept.
+Coming from 0.24 or older? The plugin has a new ID, so add it again (step 1) and put it on
+your bar again (step 2). Your pins and their order are kept.
 
 ### Uninstall
 
@@ -132,7 +127,19 @@ noctalia msg plugins disable 0rz0rz0rz/scrolling-taskbar
 noctalia msg plugins source remove scrolling-taskbar
 ```
 
-After that you can delete the folder `~/Noctalia-Scrolling-Taskbar`.
+### Install from a folder instead
+
+For trying out your own changes, Noctalia can run the plugin from a folder:
+
+```sh
+git clone https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar ~/Noctalia-Scrolling-Taskbar
+noctalia msg plugins source add scrolling-taskbar path ~/Noctalia-Scrolling-Taskbar
+noctalia msg plugins enable 0rz0rz0rz/scrolling-taskbar
+```
+
+In the settings, that is **Add Source** with the kind **Path** and the folder as the location;
+the plugin then appears in the list under **Plugins**, with a switch. Keep the folder. To
+update, run `git -C ~/Noctalia-Scrolling-Taskbar pull` and `noctalia msg config-reload`.
 
 ## Development
 
@@ -141,6 +148,7 @@ After that you can delete the folder `~/Noctalia-Scrolling-Taskbar`.
 | `scrolling-taskbar/` | the plugin: `plugin.toml`, `taskbar.luau` (bar widget), `menu.luau` (menu and lists), `translations/en.json`, manual, images |
 | `tests/` | the plugin's scripts behind a mock Noctalia host, with made-up windows (`windows.json`) |
 | `tools/check.py` | runs every check; GitHub runs it on each push |
+| `catalog.toml` | what Noctalia reads when someone adds this repository as a Git source; written by `tools/catalog.py` |
 
 ```sh
 python tools/check.py                # everything
@@ -149,9 +157,11 @@ python tools/check.py menu drag      # only tests/test_menu.py and tests/test_dr
 
 It needs Python 3.11+ and [`luau`](https://github.com/luau-lang/luau/releases), and also
 uses `ruff`, `noctalia plugins lint` and the community repository's validator when they
-are there. To run the plugin from a checkout, add the repository folder as a path source.
+are there. To run the plugin from a checkout, [install it from the folder](#install-from-a-folder-instead).
 After a change to `plugin.toml`, run `noctalia msg config-reload`.
 
+- After a new version or another change at the top of `plugin.toml`, run
+  `python tools/catalog.py`: it writes `catalog.toml`. The checks fail when it is out of date.
 - Keep `plugin.toml` inside `scrolling-taskbar/`: Noctalia looks for plugins in the
   subfolders of a source.
 - Noctalia's plugin page shows only images inside the plugin folder, and only the first
