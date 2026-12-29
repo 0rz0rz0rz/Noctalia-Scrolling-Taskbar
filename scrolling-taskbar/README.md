@@ -29,7 +29,7 @@ moves along; drag an icon and its window moves.
 ## Usage
 
 To put the taskbar on your bar, open Noctalia's settings and click your bar on the left, for
-example **Bar: default**. Under **Bar Widgets**, click **Add Widget** at **Start**,
+example **Bar: default**. In the tab **Widget List**, click **Add Widget** at **Start**,
 **Center** or **End**, and choose **Scrolling Taskbar** (`taskbar`).
 
 | Do this | On an open window | On a pinned app that is not open |
