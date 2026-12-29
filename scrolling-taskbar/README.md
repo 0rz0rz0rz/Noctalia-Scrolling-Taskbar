@@ -88,8 +88,8 @@ by their position on screen.
 
 Drag the icon of an open window. A gap opens where it will land; letting go off the bar
 cancels. Drop it between the icons of another workspace, on that side of the line, and the
-window moves there; Umbriel then switches to that workspace. Drag further right, past the
-line before the pinned apps, and a slot with a **+** opens: dropping there moves the window
+window moves there; Umbriel then switches to that workspace. Drag further right, past your
+last window and the line before the pinned apps, and a slot with a **+** opens: dropping there moves the window
 to the first empty workspace of that monitor. Stacked windows move together. Floating
 windows and icons with a count cannot be dragged.
 
@@ -107,7 +107,7 @@ of them are closed.
 - The place counts within the workspace the window opens on. For a fixed workspace, use
   `default_workspace` in a window rule of Umbriel.
 - What is open before Noctalia starts is not moved.
-- **Forget Position** in the right-click menu: the app opens as usual the next time, and
+- **Forget Position** in the [right-click menu](#right-click-menu): the app opens as usual the next time, and
   is remembered from there.
 
 ### Reordering pinned apps
@@ -121,33 +121,35 @@ every bar with this taskbar.
 
 ![Right-click menu attached to the bar](screenshots/menu.png)
 
-It offers pin/unpin, **Forget Position** (see above), the app's own actions ("New Window", ...), minimise/restore,
-close and close all, whichever apply. Close it by picking an entry, with Esc, by
-clicking elsewhere, or by right-clicking the same icon again.
+It offers, whichever apply: **Pin** or **Unpin**, the app's own actions ("New Window", ...),
+**Minimise** or **Restore**, **Close** and **Close All**. With **Remember window positions**
+on, there is also [**Forget Position**](#remembering-window-positions). Close the menu by
+picking an entry, with Esc, by clicking elsewhere, or by right-clicking the same icon again.
 
 ## Settings
 
-Under Settings → Plugins, with the gear next to the plugin:
+In Noctalia's settings under **Plugins**, with the gear next to **Scrolling Taskbar**. The
+bold name is the one you see there:
 
 | Setting | Type | Default | Description |
 | --- | --- | --- | --- |
-| `icon_size` | `int` | `16` | Size of the icons in pixels, 12 to 48. |
-| `item_spacing` | `int` | `16` | Space between two icons in pixels, 0 to 48. |
-| `pinned_opacity` | `double` | `0.5` | Opacity of pinned apps that are not open, 0 to 1. |
-| `show_active_indicator` | `bool` | `true` | Dot on the focused window's icon. |
-| `active_indicator_color` | `color` | `primary` | Color of that dot: a theme color or `#RRGGBB`. |
-| `auto_sort` | `bool` | `true` | Order the icons by window position. Off: the last focused window first. |
-| `only_this_workspace` | `bool` | `false` | Show only the windows of the workspace you are on (with several monitors: of each visible one). |
-| `only_this_monitor` | `bool` | `false` | Show only the windows on the monitor of the bar. |
-| `workspace_separators` | `bool` | `true` | A thin line between two workspaces. Needs `auto_sort`. |
-| `pin_separator` | `bool` | `true` | A thin line between the open windows and the pinned apps that are not open. |
-| `drag_windows` | `bool` | `true` | Dragging an icon moves its window. Needs `auto_sort`. |
-| `remember_positions` | `bool` | `false` | A reopened app moves back to its last place among the open windows. |
-| `scroll_cycle` | `bool` | `true` | Scrolling over an icon cycles through the app's windows. |
-| `merge_multi_window` | `bool` | `true` | One icon with a count for a pinned app with several windows. |
-| `max_width` | `int` | `0` | How long the taskbar may get in pixels, up to 4000. 0 works it out from the bar. |
-| `show_tooltips` | `bool` | `false` | Window titles and hints when hovering an icon. |
-| `middle_click_close` | `bool` | `true` | Middle-click closes the window. |
+| `icon_size` | `int` | `16` | **Icon size**: size of the icons in pixels, 12 to 48. |
+| `item_spacing` | `int` | `16` | **Tile spacing**: space between two icons in pixels, 0 to 48. |
+| `pinned_opacity` | `double` | `0.5` | **Pinned tile dimming**: opacity of pinned apps that are not open, 0 to 1. |
+| `show_active_indicator` | `bool` | `true` | **Active window dot**: dot on the focused window's icon. |
+| `active_indicator_color` | `color` | `primary` | **Active dot color**: a theme color or `#RRGGBB`. |
+| `auto_sort` | `bool` | `true` | **Position sort**: order the icons by window position. Off: the last focused window first. |
+| `only_this_workspace` | `bool` | `false` | **Only this workspace**: show only the windows of the workspace you are on (with several monitors: of each visible one). |
+| `only_this_monitor` | `bool` | `false` | **Only this monitor**: show only the windows on the monitor of the bar. |
+| `workspace_separators` | `bool` | `true` | **Workspace lines**: a thin line between two workspaces. Needs **Position sort**. |
+| `pin_separator` | `bool` | `true` | **Pinned apps line**: a thin line between the open windows and the pinned apps that are not open. |
+| `drag_windows` | `bool` | `true` | **Drag windows**: dragging an icon moves its window. Needs **Position sort**. |
+| `remember_positions` | `bool` | `false` | **Remember window positions**: a reopened app moves back to its last place among the open windows. |
+| `scroll_cycle` | `bool` | `true` | **Scroll window cycling**: scrolling over an icon cycles through the app's windows. |
+| `merge_multi_window` | `bool` | `true` | **Merge pinned windows**: one icon with a count for a pinned app with several windows. |
+| `max_width` | `int` | `0` | **Maximum width**: how long the taskbar may get in pixels, up to 4000. 0 works it out from the bar. |
+| `show_tooltips` | `bool` | `false` | **Tooltips**: window titles and hints when hovering an icon. |
+| `middle_click_close` | `bool` | `true` | **Middle-click close**: a middle-click closes the window. |
 
 Noctalia adds its own settings for the menu: **Placement** (**Attached** to the bar, or a
 **Floating** card), **Open Near Clicked Widget**, and **Position** and **Layer** when

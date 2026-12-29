@@ -18,8 +18,8 @@ and your pinned apps dimmed at the end.
   line separates the workspaces.
 - **Your choice**: all windows, or only those of this workspace or this monitor. A command
   for keybinds focuses the first, second, third... icon.
-- **Remembers places** (optional): an app that opens again moves back to where it was
-  among the open windows.
+- **Remembers places**: with **Remember window positions** on (off by default), an app that
+  opens again moves back to where it was among the open windows.
 - **Pinned apps**: click to launch, drag to reorder. Several windows of a
   pinned app share one icon with a count.
 - **Right-click menu** like the stock taskbar's, attached to the bar or floating.
@@ -48,8 +48,8 @@ Two steps: add the plugin to Noctalia, then put it on your bar.
 **Before you start**, check that you have:
 
 - **Noctalia 5.8.0 or newer**: `noctalia --version` tells you.
-- **Umbriel** as your compositor, with its scrolling layout. Under another compositor the
-  taskbar shows no windows.
+- **Umbriel** (made for 1.1.0) as your compositor, with its scrolling layout. Under another
+  compositor the taskbar shows no windows.
 - **git**, `gtk-launch` and `setsid`. On Arch: `sudo pacman -S --needed git gtk3 util-linux`
 
 ### 1. Add the plugin
@@ -116,8 +116,9 @@ Noctalia looks for new versions by itself, unless you changed **Auto-Update Plug
 noctalia msg plugins update scrolling-taskbar
 ```
 
-Coming from 0.24 or older? The plugin has a new ID, so add it again (step 1) and put it on
-your bar again (step 2). Your pins and their order are kept.
+Coming from 0.24 or older? The plugin has a new ID, so add it again (step 1), put it on your
+bar again (step 2), and set the settings you had changed again. Your pins and their order are
+kept.
 
 ### Uninstall
 
@@ -147,7 +148,7 @@ update, run `git -C ~/Noctalia-Scrolling-Taskbar pull` and `noctalia msg config-
 
 | Path | What it is |
 | --- | --- |
-| `scrolling-taskbar/` | the plugin: `plugin.toml`, `taskbar.luau` (bar widget), `menu.luau` (menu and lists), `translations/en.json`, manual, images |
+| `scrolling-taskbar/` | the plugin: `plugin.toml`, `taskbar.luau` (bar widget), `menu.luau` (menu and lists), `positions.luau` (remembers window positions), `translations/en.json`, manual, images |
 | `tests/` | the plugin's scripts behind a mock Noctalia host, with made-up windows (`windows.json`) |
 | `tools/check.py` | runs every check; GitHub runs it on each push |
 | `catalog.toml` | what Noctalia reads when someone adds this repository as a Git source; written by `tools/catalog.py` |
