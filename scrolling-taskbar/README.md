@@ -20,23 +20,25 @@ moves along; drag an icon and its window moves.
 
 ## Requirements
 
-- Noctalia 5.8.0 or newer (plugin API 54).
 - `umbriel`, the compositor: the taskbar reads the window positions of its scrolling
   layout. In another session it shows no windows.
 - `sh`, `setsid` (util-linux) and `gtk-launch` (GTK 3) start pinned apps.
 - `noctalia` on `PATH`: Pin and Unpin save the pin list with it.
 
-## Usage
+## Setup
 
-To put the taskbar on your bar, open Noctalia's settings and click your bar on the left, for
-example **Bar: default**. In the tab **Widget List**, click **Add Widget** at **Start**,
-**Center** or **End**, and choose **Scrolling Taskbar** (`taskbar`).
+1. Install the plugin: [how](https://github.com/0rz0rz0rz/Noctalia-Scrolling-Taskbar#setup). If it is already in
+   Noctalia's list, enable it in the settings under **Plugins**.
+2. Open Noctalia's settings, click your bar (for example **Bar: default**) and add the **Scrolling Taskbar** widget
+   (`taskbar`) in the tab **Widget List**. Your open windows now show up as icons in the bar.
+
+## Usage
 
 | Do this | On an open window | On a pinned app that is not open |
 | --- | --- | --- |
-| Left-click | Focuses it; restores it if minimized; minimizes it if focused and Umbriel allows it | Launches it |
-| Middle-click | Closes it | - |
-| Right-click | Opens the menu | Opens the menu |
+| Click | Focuses it; restores it if minimized; minimizes it if focused and Umbriel allows it | Launches it |
+| Middle click | Closes it | - |
+| Right click | Opens the menu | Opens the menu |
 | Scroll | Cycles through the app's windows | - |
 | Drag | Moves the window | Moves the pin |
 
@@ -124,7 +126,7 @@ every bar with this taskbar.
 It offers, whichever apply: **Pin** or **Unpin**, the app's own actions ("New Window", ...),
 **Minimise** or **Restore**, **Close** and **Close All**. With **Remember window positions**
 on, there is also [**Forget Position**](#remembering-window-positions). Close the menu by
-picking an entry, with Esc, by clicking elsewhere, or by right-clicking the same icon again.
+picking an entry, with Esc, by clicking elsewhere, or with another right click on the same icon.
 
 ## Settings
 
@@ -149,27 +151,20 @@ bold name is the one you see there:
 | `merge_multi_window` | `bool` | `true` | **Merge pinned windows**: one icon with a count for a pinned app with several windows. |
 | `max_width` | `int` | `0` | **Maximum width**: how long the taskbar may get in pixels, up to 4000. 0 works it out from the bar. |
 | `show_tooltips` | `bool` | `false` | **Tooltips**: window titles and hints when hovering an icon. |
-| `middle_click_close` | `bool` | `true` | **Middle-click close**: a middle-click closes the window. |
+| `middle_click_close` | `bool` | `true` | **Middle-click close**: a middle click closes the window. |
 
 Noctalia adds its own settings for the menu: **Placement** (**Attached** to the bar, or a
 **Floating** card), **Open Near Clicked Widget**, and **Position** and **Layer** when
 floating.
 
-## Troubleshooting
+## Problems
 
-- **Icons are hidden although there is room, or run into the next widget**: Noctalia does
-  not tell a widget how much room it has, so the taskbar estimates it from the bar's
-  settings and the other widgets next to it. Set **Maximum width** (`max_width`) to the
-  length that fits. With this taskbar on two enabled bars of the same orientation, both use the
-  first bar's numbers.
-- **"... was rejected" or "could not launch ..." on the bar**: Umbriel refused the action,
-  or `gtk-launch` does not know the app. The message goes away after 4 seconds, or
-  as soon as a window changes.
-- **A pinned app stays dimmed while it is open**: its window reports another app id than
-  its desktop file. Right-click the window's own icon and pin that instead.
-- **Upgrading from 0.24 or older**: the ID was `local/scrolling-taskbar`. Enable the plugin
-  again, add its widget to the bar again, and set changed settings again. Pins and their
-  order are kept.
+| Problem | Solution |
+| --- | --- |
+| Icons are hidden although there is room, or run into the next widget | Set **Maximum width** (`max_width`) to the length that fits. Noctalia does not tell a widget how much room it has, so the taskbar estimates it from the bar's settings and the other widgets next to it. With this taskbar on two enabled bars of the same orientation, both use the first bar's numbers. |
+| **"... was rejected"** or **"could not launch ..."** on the bar | Umbriel refused the action, or `gtk-launch` does not know the app. The message goes away after 4 seconds, or as soon as a window changes. |
+| A pinned app stays dimmed while it is open | Its window reports another app id than its desktop file. Right click the window's own icon and pin that instead. |
+| The taskbar is gone after an update from 0.24 or older | The ID was `local/scrolling-taskbar`. Enable the plugin again, add its widget to the bar again, and set changed settings again. Pins and their order are kept. |
 
 ## Notes
 
@@ -182,6 +177,5 @@ floating.
 - **Processes**: `sh`, `setsid` and `gtk-launch` for a pinned app, `noctalia msg config-set`
   for Pin and Unpin, and the command of the app action you pick.
 - **Network**: none.
-- MIT License, see `LICENSE`.
-  The MIT license covers the code. App icons, logos and the wallpaper shown in the
-  screenshots belong to their respective owners.
+- The code is under the MIT License, see `LICENSE`. App icons, logos and the wallpaper in the
+  pictures belong to their respective owners.
