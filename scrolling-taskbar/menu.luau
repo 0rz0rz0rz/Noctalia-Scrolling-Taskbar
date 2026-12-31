@@ -7,7 +7,7 @@
 -- "menuTarget" and toggles the panel; onOpen reads it. The script lives on after a close,
 -- so onOpen resets everything. "menuOpen" tells the widget whether the panel is open.
 --
--- The rows are those of the built-in taskbar's menu, and Forget Position.
+-- The rows are those of the built-in taskbar's menu, Forget Position and Plugin Settings.
 
 -- tr() exists only as noctalia.tr. The tests define a bare one; without either, the key
 -- itself is shown.
@@ -136,7 +136,7 @@ end
 
 -- The rows for the target. Minimise/Restore has one row per window that can do it, with
 -- the title when there are several. Close All needs more than one window.
-local function buildRows()
+local function targetRows()
   local rows = {}
   local function add(key, text, run)
     rows[#rows + 1] = { key = key, text = text, run = run }
@@ -188,6 +188,20 @@ local function buildRows()
   return rows
 end
 
+-- The rows, and below them the way to the plugin's settings. The "+N" list has only windows.
+local function buildRows()
+  local rows = targetRows()
+  if type(target.hidden) == "table" then
+    return rows
+  end
+  if #rows > 0 then
+    rows[#rows + 1] = { separator = true }
+  end
+  rows[#rows + 1] = { key = "settings", text = tr("menu.settings"),
+    run = function() noctalia.openSettings() end }
+  return rows
+end
+
 -- Sizes of the built-in context menu.
 local ROW_HEIGHT = 32
 local ROW_PADDING = 8
@@ -218,7 +232,7 @@ local function render()
   for i, row in ipairs(rows) do
     if row.separator then
       children[i] = ui.column({
-        ["key"] = "separator",
+        ["key"] = "separator" .. i,
         ["height"] = SEPARATOR_HEIGHT,
         ["justify"] = "center",
         ["align"] = "stretch",

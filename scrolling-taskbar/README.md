@@ -125,12 +125,14 @@ every bar with this taskbar.
 
 It offers, whichever apply: **Pin** or **Unpin**, the app's own actions ("New Window", ...),
 **Minimise** or **Restore**, **Close** and **Close All**. With **Remember window positions**
-on, there is also [**Forget Position**](#remembering-window-positions). Close the menu by
-picking an entry, with Esc, by clicking elsewhere, or with another right click on the same icon.
+on, there is also [**Forget Position**](#remembering-window-positions). **Plugin Settings**
+opens the [settings](#settings) of the taskbar. Close the menu by picking an
+entry, with Esc, by clicking elsewhere, or with another right click on the same icon.
 
 ## Settings
 
-In Noctalia's settings under **Plugins**, with the gear next to **Scrolling Taskbar**. The
+Right-click an icon and choose **Plugin Settings**, or open Noctalia's settings under
+**Plugins** and click the gear next to **Scrolling Taskbar**. The
 bold name is the one you see there:
 
 | Setting | Type | Default | Description |

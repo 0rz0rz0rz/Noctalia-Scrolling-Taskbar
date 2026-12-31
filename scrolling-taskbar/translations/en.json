@@ -78,7 +78,8 @@
     "minimise_window": "Minimise: {title}",
     "restore_window": "Restore: {title}",
     "close": "Close",
-    "close_all": "Close All"
+    "close_all": "Close All",
+    "settings": "Plugin Settings"
   },
   "status": {
     "no_open_windows": "scrolling-taskbar: no open windows",

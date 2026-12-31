@@ -39,6 +39,7 @@ local logs = {}
 local closes = 0              -- panel.close calls
 local actionCalls = {}        -- { action, window, cb } per noctalia.umbriel.action
 local runCalls = {}           -- argv per noctalia.runAsync
+local settingsCalls = 0       -- noctalia.openSettings calls
 local mockTarget = nil        -- what noctalia.state.get("menuTarget") returns
 local mockMenuOpen = nil      -- what noctalia.state.get("menuOpen") returns
 local mockPinList = nil       -- what getSetting("widget.taskbar.pinned") returns
@@ -70,6 +71,7 @@ local noctalia = {
     if path == "widget.taskbar.pinned" then return mockPinList end
     return nil
   end,
+  openSettings = function() settingsCalls = settingsCalls + 1 end,
   runAsync = function(argv) runCalls[#runCalls + 1] = argv return true end,
   state = {
     get = function(key)
@@ -133,7 +135,7 @@ local function buttons()
   local out = {}
   local function walk(node)
     local p = node["props"]
-    if p["key"] == "separator" or type(p["onClick"]) == "function" then
+    if string.find(p["key"] or "", "^separator") or type(p["onClick"]) == "function" then
       out[#out + 1] = node
       return
     end
@@ -144,7 +146,7 @@ local function buttons()
 end
 
 local function isSeparator(node)
-  return node ~= nil and node["props"]["key"] == "separator"
+  return node ~= nil and string.find(node["props"]["key"], "^separator") ~= nil
 end
 
 local function labels()
@@ -179,9 +181,9 @@ mockTarget = { ["id"] = "w1", ["appId"] = "termshell", ["title"] = "System Monit
   ["appWindowIds"] = { "w1" } }
 mockPinList = FIXTURE_PINS
 openMenu()
-check("M1: entries are Pin|Minimise|sep|Close (tr keys as labels)",
-  labels() == "menu.pin|menu.minimise|menu.close" and #buttons() == 4
-  and isSeparator(buttons()[3]),
+check("M1: entries are Pin|Minimise|sep|Close|sep|Plugin Settings (tr keys as labels)",
+  labels() == "menu.pin|menu.minimise|menu.close|menu.settings" and #buttons() == 6
+  and isSeparator(buttons()[3]) and isSeparator(buttons()[5]),
   labels() .. " nodes=" .. #buttons())
 
 -- ---- M2: pinned, not minimisable, 2 windows -> Unpin|sep|Close|Close All -
@@ -190,7 +192,7 @@ mockTarget = { ["id"] = "w2", ["appId"] = "browser", ["title"] = "Basalt",
   ["appWindowIds"] = { "w2", "w3" } }
 openMenu()
 check("M2: entries are Unpin|sep|Close|Close All (no minimise row)",
-  labels() == "menu.unpin|menu.close|menu.close_all" and #buttons() == 4
+  labels() == "menu.unpin|menu.close|menu.close_all|menu.settings" and #buttons() == 6
   and isSeparator(buttons()[2]),
   labels() .. " nodes=" .. #buttons())
 
@@ -199,7 +201,7 @@ mockTarget = { ["id"] = "w3", ["appId"] = "chatclient", ["title"] = "Chat Client
   ["minimized"] = true, ["minimizable"] = true, ["pinned"] = true,
   ["appWindowIds"] = { "w3" } }
 openMenu()
-check("M3: minimised target offers Restore", labels() == "menu.unpin|menu.restore|menu.close",
+check("M3: minimised target offers Restore", labels() == "menu.unpin|menu.restore|menu.close|menu.settings",
   labels())
 
 -- ---- M4: pick Minimise -> window-minimize on the target id ---------------
@@ -225,6 +227,13 @@ check("M5: window-close sent for the target id",
   and lastAction().window == "w1",
   lastAction() and tostring(lastAction().action) or "no action")
 check("M5: menu closed on pick", closes == 1, tostring(closes))
+
+-- ---- M5b: pick Plugin Settings -> Noctalia's page of this plugin ----------
+openMenu()
+closes = 0
+actionCalls = {}
+check("M5b: Plugin Settings opens the settings and closes the menu",
+  pick("settings") and settingsCalls == 1 and closes == 1 and #actionCalls == 0)
 
 -- ---- M6: pick Close All -> window-close for every app window id ----------
 mockTarget = { ["id"] = "w2", ["appId"] = "browser", ["title"] = "Basalt",
@@ -294,13 +303,13 @@ openMenu()
 check("M10: no target renders nothing and closes", lastTree == nil and closes == 1
   and mockMenuOpen ~= true)
 
--- ---- M11: no pin row + not minimisable -> Close only, no separator -------
+-- ---- M11: no pin row + not minimisable -> Close, and the settings -------
 mockTarget = { ["id"] = "z1", ["appId"] = "", ["title"] = "?",
   ["minimized"] = false, ["minimizable"] = false, ["pinned"] = false,
   ["appWindowIds"] = { "z1" } }
 openMenu()
-check("M11: Close alone, no separator",
-  #buttons() == 1 and labels() == "menu.close", labels() .. " n=" .. #buttons())
+check("M11: Close without a separator above it",
+  #buttons() == 3 and labels() == "menu.close|menu.settings" and isSeparator(buttons()[2]), labels() .. " n=" .. #buttons())
 
 -- ---- M12: open/close lifecycle: the widget reads menuOpen ------------------
 openMenu()
@@ -320,8 +329,8 @@ mockTarget = { ["pin"] = "gamehub", ["appId"] = "gamehub", ["title"] = "gamehub"
   ["pinned"] = true }
 mockPinList = FIXTURE_PINS
 openMenu()
-check("M18: end tile offers Unpin alone (no window rows)",
-  labels() == "menu.unpin" and #buttons() == 1, labels() .. " n=" .. #buttons())
+check("M18: end tile offers Unpin and the settings (no window rows)",
+  labels() == "menu.unpin|menu.settings" and #buttons() == 3, labels() .. " n=" .. #buttons())
 runCalls = {}
 actionCalls = {}
 closes = 0
@@ -337,7 +346,7 @@ mockTarget = { ["pin"] = "Gamehub", ["appId"] = "Gamehub", ["title"] = "gamehub"
   ["pinned"] = true, ["positioned"] = true }
 openMenu()
 check("M18: with a remembered position also Forget Position",
-  labels() == "menu.unpin|menu.forget_position", labels())
+  labels() == "menu.unpin|menu.forget_position|menu.settings", labels())
 stateSets = {}
 pick("forget")
 local forgot = nil
@@ -351,7 +360,7 @@ mockTarget = { ["pin"] = "termshell", ["appId"] = "termshell", ["title"] = "term
   ["pinned"] = false }
 mockPinList = FIXTURE_PINS
 openMenu()
-check("M19: not-pinned end target offers Pin", labels() == "menu.pin", labels())
+check("M19: not-pinned end target offers Pin", labels() == "menu.pin|menu.settings", labels())
 runCalls = {}
 pick("pin")
 local payload19 = runCalls[1] and runCalls[1][5] or ""
@@ -366,7 +375,7 @@ mockPinList = FIXTURE_PINS
 trCalls = {}
 openMenu()
 check("M20: window rows rendered through tr, keys in row order",
-  table.concat(trCalls, ",") == "menu.pin,menu.minimise,menu.close",
+  table.concat(trCalls, ",") == "menu.pin,menu.minimise,menu.close,menu.settings",
   table.concat(trCalls, ","))
 
 -- ==== the stock-look menu ==================================================
@@ -382,7 +391,7 @@ mockTarget = { ["id"] = "w2", ["appId"] = "browser", ["title"] = "B", ["pinned"]
 openMenu()
 check("M21: rows follow the stock order",
   labels() == "menu.unpin|New Window|Top|menu.restore_window|menu.minimise_window"
-    .. "|menu.close|menu.close_all" and isSeparator(buttons()[6]), labels())
+    .. "|menu.close|menu.close_all|menu.settings" and isSeparator(buttons()[6]), labels())
 runCalls = {}
 pick("action1")
 check("M21: a desktop action launches its Exec", runCalls[1] == "browser --new",
