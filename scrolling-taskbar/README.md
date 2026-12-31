@@ -177,5 +177,5 @@ floating.
 - **Processes**: `sh`, `setsid` and `gtk-launch` for a pinned app, `noctalia msg config-set`
   for Pin and Unpin, and the command of the app action you pick.
 - **Network**: none.
-- The code is under the MIT License, see `LICENSE`. App icons, logos and the wallpaper in the
-  pictures belong to their respective owners.
+- The code is under the MIT License, see `LICENSE`. The app icons in the pictures
+  are from KDE's [Breeze icons](https://invent.kde.org/frameworks/breeze-icons) (LGPL-3.0-or-later).

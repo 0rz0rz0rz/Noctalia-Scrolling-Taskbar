@@ -148,5 +148,5 @@ After a change to `plugin.toml`, run `noctalia msg config-reload`.
 
 ## License
 
-The code is under the [MIT License](LICENSE). App icons, logos and the wallpaper in the pictures belong to their respective
-owners.
+The code is under the [MIT License](LICENSE). The app icons in the pictures are from KDE's
+[Breeze icons](https://invent.kde.org/frameworks/breeze-icons) (LGPL-3.0-or-later).
