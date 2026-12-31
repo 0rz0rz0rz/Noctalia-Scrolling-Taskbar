@@ -183,3 +183,5 @@ floating.
   for Pin and Unpin, and the command of the app action you pick.
 - **Network**: none.
 - MIT License, see `LICENSE`.
+  The MIT license covers the code. App icons, logos and the wallpaper shown in the
+  screenshots belong to their respective owners.

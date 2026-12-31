@@ -173,3 +173,6 @@ After a change to `plugin.toml`, run `noctalia msg config-reload`.
 ## License
 
 MIT © 2026 0rz0rz0rz — see [LICENSE](LICENSE).
+
+The MIT license covers the code. App icons, logos and the wallpaper shown in the
+screenshots belong to their respective owners.
